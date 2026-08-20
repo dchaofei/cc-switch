@@ -225,6 +225,7 @@ async fn handle_messages_for_app(
 
     let connection_guard = result.connection_guard.take();
     ctx.outbound_model = result.outbound_model.take();
+    ctx.upstream_body = result.upstream_body.take();
     ctx.provider = result.provider;
     let api_format = result
         .claude_api_format
@@ -308,6 +309,7 @@ struct ClaudeUsageLog {
     latency_ms: u64,
     status_code: u16,
     is_streaming: bool,
+    upstream_body: Option<Vec<u8>>,
 }
 
 fn prepare_claude_usage_log(
@@ -341,6 +343,7 @@ fn prepare_claude_usage_log(
         latency_ms: ctx.latency_ms(),
         status_code,
         is_streaming,
+        upstream_body: ctx.upstream_body.clone(),
     })
 }
 
@@ -358,6 +361,7 @@ async fn write_claude_usage_log(state: &ProxyState, log: ClaudeUsageLog) {
         log.is_streaming,
         log.status_code,
         Some(log.session_id),
+        log.upstream_body,
     )
     .await;
 }
@@ -464,6 +468,7 @@ async fn handle_claude_transform(
             let status_code = status.as_u16();
             let start_time = ctx.start_time;
             let session_id = ctx.session_id.clone();
+            let upstream_body = ctx.upstream_body.clone();
             // 用 ctx 的 app_type：Claude Desktop 网关也走此转换路径，硬编码
             // "claude" 会把 claude-desktop 的行错记到 claude 名下
             let app_type_str = ctx.app_type_str;
@@ -482,6 +487,7 @@ async fn handle_claude_transform(
                         let state = state.clone();
                         let provider_id = provider_id.clone();
                         let session_id = session_id.clone();
+                        let upstream_body = upstream_body.clone();
                         let request_model = request_model.clone();
                         let outbound_model = fallback_model.clone();
 
@@ -499,6 +505,7 @@ async fn handle_claude_transform(
                                 true,
                                 status_code,
                                 Some(session_id),
+                                upstream_body,
                             )
                             .await;
                         });
@@ -810,6 +817,7 @@ pub async fn handle_chat_completions(
 
     let connection_guard = result.connection_guard.take();
     ctx.outbound_model = result.outbound_model.take();
+    ctx.upstream_body = result.upstream_body.take();
     ctx.provider = result.provider;
     let response = result.response;
 
@@ -905,6 +913,7 @@ async fn handle_responses_for_app(
 
     let connection_guard = result.connection_guard.take();
     ctx.outbound_model = result.outbound_model.take();
+    ctx.upstream_body = result.upstream_body.take();
     ctx.provider = result.provider;
     let response = result.response;
 
@@ -1021,6 +1030,7 @@ pub async fn handle_alpha_search(
 
     let connection_guard = result.connection_guard.take();
     ctx.outbound_model = result.outbound_model.take();
+    ctx.upstream_body = result.upstream_body.take();
     ctx.provider = result.provider;
 
     process_response(
@@ -1104,6 +1114,7 @@ async fn handle_responses_compact_for_app(
 
     let connection_guard = result.connection_guard.take();
     ctx.outbound_model = result.outbound_model.take();
+    ctx.upstream_body = result.upstream_body.take();
     ctx.provider = result.provider;
     let response = result.response;
 
@@ -1252,6 +1263,7 @@ async fn handle_codex_responses_namespace_restore(
                     let state = state.clone();
                     let provider_id = ctx.provider.id.clone();
                     let session_id = ctx.session_id.clone();
+                    let upstream_body = ctx.upstream_body.clone();
                     let latency_ms = ctx.latency_ms();
                     async move {
                         log_usage(
@@ -1267,6 +1279,7 @@ async fn handle_codex_responses_namespace_restore(
                             false,
                             status.as_u16(),
                             Some(session_id),
+                            upstream_body,
                         )
                         .await;
                     }
@@ -1336,6 +1349,7 @@ async fn handle_codex_chat_to_responses_transform(
             let app_type_str = ctx.app_type_str;
             let start_time = ctx.start_time;
             let session_id = ctx.session_id.clone();
+            let upstream_body = ctx.upstream_body.clone();
 
             Some(SseUsageCollector::new(
                 start_time,
@@ -1364,6 +1378,7 @@ async fn handle_codex_chat_to_responses_transform(
                     let request_model = request_model.clone();
                     let outbound_model = fallback_model.clone();
                     let session_id = session_id.clone();
+                    let upstream_body = upstream_body.clone();
 
                     tokio::spawn(async move {
                         log_usage(
@@ -1379,6 +1394,7 @@ async fn handle_codex_chat_to_responses_transform(
                             true,
                             status.as_u16(),
                             Some(session_id),
+                            upstream_body,
                         )
                         .await;
                     });
@@ -1485,6 +1501,7 @@ async fn handle_codex_chat_to_responses_transform(
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
             let session_id = ctx.session_id.clone();
+            let upstream_body = ctx.upstream_body.clone();
             let latency_ms = ctx.latency_ms();
             async move {
                 log_usage(
@@ -1500,6 +1517,7 @@ async fn handle_codex_chat_to_responses_transform(
                     false,
                     status.as_u16(),
                     Some(session_id),
+                    upstream_body,
                 )
                 .await;
             }
@@ -1650,6 +1668,7 @@ async fn handle_codex_anthropic_to_responses_transform(
             let state = state.clone();
             let provider_id = ctx.provider.id.clone();
             let session_id = ctx.session_id.clone();
+            let upstream_body = ctx.upstream_body.clone();
             let latency_ms = ctx.latency_ms();
             async move {
                 log_usage(
@@ -1665,6 +1684,7 @@ async fn handle_codex_anthropic_to_responses_transform(
                     false,
                     status.as_u16(),
                     Some(session_id),
+                    upstream_body,
                 )
                 .await;
             }
@@ -1715,6 +1735,7 @@ fn build_codex_anthropic_sse_response(
         let app_type_str = ctx.app_type_str;
         let start_time = ctx.start_time;
         let session_id = ctx.session_id.clone();
+        let upstream_body = ctx.upstream_body.clone();
 
         Some(SseUsageCollector::new(
             start_time,
@@ -1737,6 +1758,7 @@ fn build_codex_anthropic_sse_response(
                 let request_model = request_model.clone();
                 let outbound_model = fallback_model.clone();
                 let session_id = session_id.clone();
+                let upstream_body = upstream_body.clone();
 
                 tokio::spawn(async move {
                     log_usage(
@@ -1752,6 +1774,7 @@ fn build_codex_anthropic_sse_response(
                         true,
                         status.as_u16(),
                         Some(session_id),
+                        upstream_body,
                     )
                     .await;
                 });
@@ -2113,6 +2136,7 @@ pub async fn handle_gemini(
 
     let connection_guard = result.connection_guard.take();
     ctx.outbound_model = result.outbound_model.take();
+    ctx.upstream_body = result.upstream_body.take();
     ctx.provider = result.provider;
     let response = result.response;
 
@@ -2788,6 +2812,7 @@ async fn log_usage(
     is_streaming: bool,
     status_code: u16,
     session_id: Option<String>,
+    upstream_body: Option<Vec<u8>>,
 ) {
     use super::usage::logger::UsageLogger;
 
@@ -2823,6 +2848,7 @@ async fn log_usage(
         session_id,
         None, // provider_type
         is_streaming,
+        upstream_body,
     ) {
         log::warn!("[USG-001] 记录使用量失败: {e}");
     }

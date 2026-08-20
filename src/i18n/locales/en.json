@@ -442,6 +442,20 @@
           "debug": "Detailed info including SSE stream and request/response",
           "trace": "All logs, most verbose"
         }
+      },
+      "requestLogs": {
+        "title": "Request Body Recording",
+        "description": "Record upstream API request bodies and usage details to an independent database for analysis",
+        "enabled": "Enable Recording",
+        "enabledDescription": "When enabled, request bodies sent to upstream APIs will be recorded to request_logs.db",
+        "errorsOnly": "Errors Only",
+        "errorsOnlyDescription": "Only record requests that returned an error (status >= 400)",
+        "retainDays": "Retention Days",
+        "retainDaysDescription": "Delete records older than this many days. 0 = no age limit",
+        "retainMaxRows": "Max Rows",
+        "retainMaxRowsDescription": "Truncate to keep at most this many rows (oldest removed). 0 = no limit",
+        "rows": "rows",
+        "occupies": "occupies"
       }
     },
     "language": "Language",
@@ -1145,12 +1159,56 @@
     "resume": "Resume Session",
     "resumeTooltip": "Resume this session in terminal",
     "noResumeCommand": "This session cannot be resumed",
+    "requestLogs": "Request Logs",
+    "requestLogsTooltip": "View this session's request body records (with diff)",
     "copyCommand": "Copy Command",
     "copyMessage": "Copy Message",
     "messageCopied": "Message copied",
     "conversationHistory": "Conversation History",
     "expandContent": "Expand full content",
     "collapseContent": "Collapse"
+  },
+  "sessionLogs": {
+    "title": "Session Request Logs",
+    "back": "Back",
+    "loading": "Loading...",
+    "loadFailed": "Failed to load request records",
+    "empty": "No request records for this session (recording not enabled, or no requests yet)",
+    "listTitle": "Request records ({{count}})",
+    "loadingDetail": "Loading detail...",
+    "showSame": "Show unchanged",
+    "copyBody": "Copy Body",
+    "copied": "Copied",
+    "diffCount": "{{count}} changes",
+    "noBody": "This request has no recorded body (too large or not captured), metadata only.",
+    "noPrev": "This is the first record of the session — nothing to compare against.",
+    "noDiff": "Identical to the previous record.",
+    "noDiffInKey": "No changes",
+    "metaSection": "Metadata",
+    "bodySection": "Request Body",
+    "expandFull": "Expand all",
+    "collapse": "Collapse",
+    "copyText": "Copy this text",
+    "expandAll": "Expand all child nodes",
+    "collapseAll": "Collapse all child nodes",
+    "meta": {
+      "input": "Total input",
+      "output": "Output",
+      "cacheRead": "Cache read",
+      "cacheWrite": "Cache write",
+      "latency": "Latency",
+      "size": "Body",
+      "hitRate": "Cache hit rate",
+      "miss": "Cache miss"
+    },
+    "diff": {
+      "added": "Added",
+      "removed": "Removed",
+      "changed": "Changed",
+      "same": "Same",
+      "prev": "Prev",
+      "curr": "Curr"
+    }
   },
   "console": {
     "providerSwitchReceived": "Received provider switch event:",

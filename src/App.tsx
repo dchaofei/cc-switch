@@ -96,6 +96,7 @@ import { UniversalProviderPanel } from "@/components/universal";
 import { McpIcon } from "@/components/BrandIcons";
 import { Button } from "@/components/ui/button";
 import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
+import { SessionRequestLogsPage } from "@/components/sessions/SessionRequestLogsPage";
 import {
   useDisableCurrentOmo,
   useDisableCurrentOmoSlim,
@@ -123,6 +124,7 @@ type View =
   | "agents"
   | "universal"
   | "sessions"
+  | "sessionLogs"
   | "workspace"
   | "openclawEnv"
   | "openclawTools"
@@ -158,6 +160,7 @@ const VALID_VIEWS: View[] = [
   "agents",
   "universal",
   "sessions",
+  "sessionLogs",
   "workspace",
   "openclawEnv",
   "openclawTools",
@@ -181,6 +184,7 @@ function App() {
   const sharedFeatureApp: AppId =
     activeApp === "claude-desktop" ? "claude" : activeApp;
   const [currentView, setCurrentView] = useState<View>(getInitialView);
+  const [sessionLogsSessionId, setSessionLogsSessionId] = useState<string | null>(null);
   const [skillsDiscoverySource, setSkillsDiscoverySource] =
     useState<SkillsPageSource>("repos");
   const [settingsDefaultTab, setSettingsDefaultTab] = useState("general");
@@ -243,7 +247,11 @@ function App() {
     ) {
       setCurrentView("providers");
     }
-  }, [sharedFeatureApp, currentView]);
+    // sessionLogs 依赖当前会话上下文，切走再回来时无目标会话 → 回 providers
+    if (currentView === "sessionLogs" && !sessionLogsSessionId) {
+      setCurrentView("providers");
+    }
+  }, [sharedFeatureApp, currentView, sessionLogsSessionId]);
 
   const [editingProvider, setEditingProvider] = useState<Provider | null>(null);
   const [usageProvider, setUsageProvider] = useState<Provider | null>(null);
@@ -1077,8 +1085,23 @@ function App() {
             <SessionManagerPage
               key={sharedFeatureApp}
               appId={sharedFeatureApp}
+              onOpenSessionLogs={(sessionId) => {
+                setSessionLogsSessionId(sessionId);
+                setCurrentView("sessionLogs");
+              }}
             />
           );
+        case "sessionLogs":
+          return sessionLogsSessionId ? (
+            <SessionRequestLogsPage
+              key={`${sharedFeatureApp}-${sessionLogsSessionId}`}
+              sessionId={sessionLogsSessionId}
+              onBack={() => {
+                setSessionLogsSessionId(null);
+                setCurrentView("sessions");
+              }}
+            />
+          ) : null;
         case "workspace":
           return <WorkspaceFilesPanel />;
         case "openclawEnv":
@@ -1312,6 +1335,10 @@ function App() {
                       defaultValue: "统一供应商",
                     })}
                   {currentView === "sessions" && t("sessionManager.title")}
+                  {currentView === "sessionLogs" &&
+                    t("sessionLogs.title", {
+                      defaultValue: "会话请求记录",
+                    })}
                   {currentView === "workspace" && t("workspace.title")}
                   {currentView === "openclawEnv" && t("openclaw.env.title")}
                   {currentView === "openclawTools" && t("openclaw.tools.title")}

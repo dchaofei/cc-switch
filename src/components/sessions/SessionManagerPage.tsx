@@ -15,6 +15,7 @@ import {
   Clock,
   FolderOpen,
   FileText,
+  FileSearch,
   X,
   CheckSquare,
   ListTree,
@@ -189,7 +190,13 @@ const filterSetToAllowedValues = (
   return changed ? next : current;
 };
 
-export function SessionManagerPage({ appId }: { appId: string }) {
+export function SessionManagerPage({
+  appId,
+  onOpenSessionLogs,
+}: {
+  appId: string;
+  onOpenSessionLogs?: (sessionId: string) => void;
+}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { data, isLoading, refetch } = useSessionsQuery();
@@ -1568,6 +1575,32 @@ export function SessionManagerPage({ appId }: { appId: string }) {
 
                       {/* 右侧：操作按钮组 */}
                       <div className="flex items-center gap-2 shrink-0">
+                        {onOpenSessionLogs && (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="gap-1.5"
+                                onClick={() =>
+                                  onOpenSessionLogs(selectedSession.sessionId)
+                                }
+                              >
+                                <FileSearch className="size-3.5" />
+                                <span className="hidden sm:inline">
+                                  {t("sessionManager.requestLogs", {
+                                    defaultValue: "请求记录",
+                                  })}
+                                </span>
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              {t("sessionManager.requestLogsTooltip", {
+                                defaultValue: "查看该会话的请求体记录（含 diff 比对）",
+                              })}
+                            </TooltipContent>
+                          </Tooltip>
+                        )}
                         {isMac() && (
                           <Tooltip>
                             <TooltipTrigger asChild>

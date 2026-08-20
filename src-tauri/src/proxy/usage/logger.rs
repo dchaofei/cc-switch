@@ -85,6 +85,9 @@ pub struct RequestLog {
     pub is_streaming: bool,
     /// 成本倍数
     pub cost_multiplier: String,
+    /// 实际发往上游的请求体（filtered/serialized 后那份，模型真正收到的 body）。
+    /// 请求体记录（独立 request_logs.db）用；未抓取时为 None。
+    pub upstream_body: Option<Vec<u8>>,
 }
 
 /// 使用量记录器
@@ -217,6 +220,9 @@ impl<'a> UsageLogger<'a> {
                 );
             }
             crate::usage_events::notify_log_recorded();
+
+            // 请求体记录（独立 request_logs.db）：失败仅 warn，绝不阻断主库日志。
+            crate::request_logs::record(log);
         }
 
         Ok(())
@@ -286,6 +292,7 @@ impl<'a> UsageLogger<'a> {
             provider_type: None,
             is_streaming: false,
             cost_multiplier: "1.0".to_string(),
+            upstream_body: None,
         };
 
         self.log_request(&log)
@@ -327,6 +334,7 @@ impl<'a> UsageLogger<'a> {
             provider_type,
             is_streaming,
             cost_multiplier: "1.0".to_string(),
+            upstream_body: None,
         };
 
         self.log_request(&log)
@@ -459,6 +467,7 @@ impl<'a> UsageLogger<'a> {
         session_id: Option<String>,
         provider_type: Option<String>,
         is_streaming: bool,
+        upstream_body: Option<Vec<u8>>,
     ) -> Result<(), AppError> {
         let pricing = self.get_model_pricing(&pricing_model)?;
 
@@ -495,6 +504,7 @@ impl<'a> UsageLogger<'a> {
             provider_type,
             is_streaming,
             cost_multiplier: cost_multiplier.to_string(),
+            upstream_body,
         };
 
         self.log_request(&log)
@@ -530,6 +540,7 @@ mod tests {
             provider_type: Some("codex".to_string()),
             is_streaming: true,
             cost_multiplier: "1".to_string(),
+            upstream_body: None,
         }
     }
 
@@ -574,6 +585,7 @@ mod tests {
             None,
             Some("claude".to_string()),
             false,
+            None,
         )?;
 
         // 验证记录已插入
@@ -788,6 +800,7 @@ mod tests {
             provider_type: Some("grokbuild".to_string()),
             is_streaming: false,
             cost_multiplier: "1".to_string(),
+            upstream_body: None,
         };
 
         logger.log_request(&log)?;

@@ -88,6 +88,9 @@ pub struct ForwardResult {
     /// usage 归因不能依赖 ctx.request_model（映射前的客户端别名）：上游响应
     /// 缺失 model 或回显别名时，接管流量会被记成 claude-* 并按其定价计费。
     pub outbound_model: Option<String>,
+    /// 实际发往上游的请求体（filtered/serialized 后那份，即模型收到的那份）。
+    /// 用于请求体记录（独立 request_logs.db）。可 None。
+    pub upstream_body: Option<Vec<u8>>,
     /// 活跃连接 RAII guard：随响应一起流转到 response_processor / handle_claude_transform，
     /// 最终被 move 进流式 body future（或非流式响应作用域），覆盖整个响应生命周期。
     pub(crate) connection_guard: Option<ActiveConnectionGuard>,
@@ -448,6 +451,9 @@ impl RequestForwarder {
             let mut rectifier_retried = false;
             let mut budget_rectifier_retried = false;
             let mut media_rectifier_retried = false;
+            // 请求体记录：本次尝试发往上游的实际 body。4 个 forward 调用互斥
+            // （只会有一个成功 return），共享一个变量即可。
+            let mut captured_body: Option<Vec<u8>> = None;
 
             // 上限检查：尊重用户在 AppProxyConfig.max_retries 上配置的「重试次数」。
             // 放在熔断器 allow 检查之前，避免在已经超限时还占用 HalfOpen 探测名额。
@@ -516,6 +522,7 @@ impl RequestForwarder {
                     &headers,
                     &extensions,
                     adapter.as_ref(),
+                    &mut captured_body,
                 )
                 .await
             {
@@ -568,6 +575,7 @@ impl RequestForwarder {
                         provider: provider.clone(),
                         claude_api_format,
                         outbound_model,
+                        upstream_body: captured_body.take(),
                         connection_guard: None,
                     });
                 }
@@ -615,6 +623,7 @@ impl RequestForwarder {
                                     &headers,
                                     &extensions,
                                     adapter.as_ref(),
+                                    &mut captured_body,
                                 )
                                 .await
                             {
@@ -671,6 +680,7 @@ impl RequestForwarder {
                                         provider: provider.clone(),
                                         claude_api_format,
                                         outbound_model,
+                                        upstream_body: captured_body.take(),
                                         connection_guard: None,
                                     });
                                 }
@@ -761,6 +771,7 @@ impl RequestForwarder {
                                         &headers,
                                         &extensions,
                                         adapter.as_ref(),
+                                        &mut captured_body,
                                     )
                                     .await
                                 {
@@ -820,6 +831,7 @@ impl RequestForwarder {
                                             provider: provider.clone(),
                                             claude_api_format,
                                             outbound_model,
+                                            upstream_body: captured_body.take(),
                                             connection_guard: None,
                                         });
                                     }
@@ -927,6 +939,7 @@ impl RequestForwarder {
                                     &headers,
                                     &extensions,
                                     adapter.as_ref(),
+                                    &mut captured_body,
                                 )
                                 .await
                             {
@@ -980,6 +993,7 @@ impl RequestForwarder {
                                         provider: provider.clone(),
                                         claude_api_format,
                                         outbound_model,
+                                        upstream_body: captured_body.take(),
                                         connection_guard: None,
                                     });
                                 }
@@ -1151,6 +1165,7 @@ impl RequestForwarder {
         headers: &axum::http::HeaderMap,
         extensions: &Extensions,
         adapter: &dyn ProviderAdapter,
+        out_body: &mut Option<Vec<u8>>,
     ) -> Result<(ProxyResponse, Option<String>, Option<String>), ProxyError> {
         // 使用适配器提取 base_url
         let mut base_url = adapter.extract_base_url(provider)?;
@@ -2187,6 +2202,13 @@ impl RequestForwarder {
                 ProxyError::Internal(format!("Failed to serialize request body: {e}"))
             })?
         };
+        // 请求体记录：把发往上游的实际 body 带出（供 request_logs 落库）。
+        // GET/HEAD 无 body 时写入 None 与"无需记录"等价；过滤条件在记录侧判断。
+        if body_bytes.is_empty() {
+            *out_body = None;
+        } else {
+            *out_body = Some(body_bytes.clone());
+        }
 
         // 确保 content-type 存在
         if !ordered_headers.contains_key(http::header::CONTENT_TYPE) {

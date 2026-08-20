@@ -53,6 +53,11 @@ pub struct RequestContext {
     /// usage 归因的兜底顺序：上游响应回显 → outbound_model → request_model。
     /// 不能直接用 request_model 兜底：接管场景下它是映射前的客户端别名。
     pub outbound_model: Option<String>,
+    /// 实际发往上游的请求体（filtered/serialized 后那份，模型真正收到的 body）。
+    ///
+    /// 请求体记录（独立 request_logs.db）用：`forward_with_retry` 成功后由
+    /// `result.upstream_body` 回填。未抓取/错误前未发送时为 None。
+    pub upstream_body: Option<Vec<u8>>,
     /// 日志标签（如 "Claude"、"Codex"、"Gemini"）
     pub tag: &'static str,
     /// 应用类型字符串（如 "claude"、"codex"、"gemini"）
@@ -165,6 +170,7 @@ impl RequestContext {
             current_provider_id,
             request_model,
             outbound_model: None,
+            upstream_body: None,
             tag,
             app_type_str,
             app_type,

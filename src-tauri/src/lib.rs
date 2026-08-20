@@ -29,6 +29,7 @@ mod pi_config;
 mod prompt;
 mod prompt_files;
 mod provider;
+mod request_logs;
 mod proxy;
 mod services;
 mod session_manager;
@@ -518,6 +519,10 @@ pub fn run() {
             // 放在日志系统初始化之后，确保 init 的日志能正常输出。
             usage_events::init(app.handle().clone());
 
+            // 初始化独立请求体记录库（request_logs.db）。失败不致命：
+            // 记录功能降级为不可用，不影响主流程。
+            request_logs::init();
+
             // 初始化数据库
             let app_config_dir = crate::config::get_app_config_dir();
             let db_path = app_config_dir.join("cc-switch.db");
@@ -649,6 +654,11 @@ pub fn run() {
             }
 
             let app_state = AppState::new(db);
+
+            // 主库就绪后，加载请求体记录的持久化配置（settings 表）。
+            // init() 在 setup 早期已打开独立库；此处负责把用户保存的开关/过滤/保留
+            // 策略从主库读回并填充内存缓存，保证重启后配置不丢。
+            request_logs::load_config_from_db(&app_state.db);
 
             // 设置 AppHandle 用于代理故障转移时的 UI 更新
             app_state.proxy_service.set_app_handle(app.handle().clone());
@@ -1586,6 +1596,12 @@ pub fn run() {
             commands::get_model_stats,
             commands::get_request_logs,
             commands::get_request_detail,
+            commands::request_logs_get_config,
+            commands::request_logs_set_config,
+            commands::request_logs_get_stats,
+            commands::request_logs_reload_config,
+            commands::request_logs_list_by_session,
+            commands::request_logs_get_detail,
             commands::get_model_pricing,
             commands::update_model_pricing,
             commands::update_model_pricing_batch,
