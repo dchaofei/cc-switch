@@ -105,6 +105,91 @@ function CacheHitBadge({
 /** 顶层 key 的状态：纯新增/纯删除/变更/相同/无比较（第一条） */
 type KeyStatus = "added" | "removed" | "changed" | "same" | "noCompare";
 
+/**
+ * 深度相等比较，仅忽略 `cache_control` 字段的**删除**：
+ * 上一条（prev）有 cache_control 而当前（curr）没有 → 视为无差异（缓存策略调整，
+ * 非提示词内容变更）。其余情况（cache_control 新增、值变化、以及其他字段任何
+ * 变化）都照常视为差异。
+ */
+function deepEqualIgnoringCacheControlRemoval(curr: unknown, prev: unknown): boolean {
+  if (curr === prev) return true;
+  if (
+    curr === null ||
+    prev === null ||
+    typeof curr !== "object" ||
+    typeof prev !== "object"
+  )
+    return curr === prev;
+  if (Array.isArray(curr) !== Array.isArray(prev)) return false;
+  if (Array.isArray(curr) && Array.isArray(prev)) {
+    if (curr.length !== prev.length) return false;
+    for (let i = 0; i < curr.length; i++) {
+      if (!deepEqualIgnoringCacheControlRemoval(curr[i], prev[i])) return false;
+    }
+    return true;
+  }
+  const cObj = curr as Record<string, unknown>;
+  const pObj = prev as Record<string, unknown>;
+  const keys = new Set([...Object.keys(cObj), ...Object.keys(pObj)]);
+  for (const k of keys) {
+    // 仅当 cache_control 被删除（prev 有、curr 无）时忽略；其余情况照常比较
+    if (k === "cache_control" && k in pObj && !(k in cObj)) continue;
+    if (!(k in cObj) || !(k in pObj)) return false;
+    if (!deepEqualIgnoringCacheControlRemoval(cObj[k], pObj[k])) return false;
+  }
+  return true;
+}
+
+/**
+ * 容器（对象/数组）相对 prev 的状态：
+ * - "same"：无差异
+ * - "added"：只增不减、无修改（数组仅末尾追加 / 对象仅新增 key）
+ * - "changed"：有删除或有修改
+ * 忽略 cache_control 的删除。
+ */
+function containerStatus(
+  curr: unknown,
+  prev: unknown,
+): "same" | "added" | "changed" {
+  if (Array.isArray(curr) && Array.isArray(prev)) {
+    if (curr.length < prev.length) return "changed";
+    for (let i = 0; i < prev.length; i++) {
+      if (!deepEqualIgnoringCacheControlRemoval(curr[i], prev[i]))
+        return "changed";
+    }
+    if (curr.length > prev.length) return "added";
+    return "same";
+  }
+  if (
+    curr !== null &&
+    prev !== null &&
+    typeof curr === "object" &&
+    typeof prev === "object" &&
+    !Array.isArray(curr) &&
+    !Array.isArray(prev)
+  ) {
+    const c = curr as Record<string, unknown>;
+    const p = prev as Record<string, unknown>;
+    const keys = new Set([...Object.keys(c), ...Object.keys(p)]);
+    let removedOrModified = false;
+    for (const k of keys) {
+      if (k === "cache_control" && k in p && !(k in c)) continue;
+      if (k in c && !(k in p)) continue; // 新增 key
+      if (!(k in c) && k in p) {
+        removedOrModified = true;
+        break;
+      }
+      if (!deepEqualIgnoringCacheControlRemoval(c[k], p[k])) {
+        removedOrModified = true;
+        break;
+      }
+    }
+    if (removedOrModified) return "changed";
+    return [...keys].some((k) => k in c && !(k in p)) ? "added" : "same";
+  }
+  return deepEqualIgnoringCacheControlRemoval(curr, prev) ? "same" : "changed";
+}
+
 const statusClasses: Record<KeyStatus, string> = {
   added: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
   removed: "bg-red-500/10 text-red-600 dark:text-red-400",
@@ -206,39 +291,8 @@ function JsonTree({
     status = "added";
   } else if (hasCompare) {
     if (isContainer) {
-      // 容器：取所有子节点（key 集合 + 值）做整体比较
-      const vObj = (value ?? {}) as Record<string, unknown>;
-      const pObj = (prevValue ?? {}) as Record<string, unknown>;
-      if (isArray) {
-        const vArr = value as unknown[];
-        const pArr = (Array.isArray(prevValue) ? prevValue : []) as unknown[];
-        const maxLen = Math.max(vArr.length, pArr.length);
-        let anyDiff = maxLen !== vArr.length || maxLen !== pArr.length;
-        for (let i = 0; i < maxLen && !anyDiff; i++) {
-          const vi = i < vArr.length ? vArr[i] : undefined;
-          const pi = i < pArr.length ? pArr[i] : undefined;
-          if (vi === undefined && pi !== undefined) anyDiff = true;
-          else if (pi === undefined && vi !== undefined) anyDiff = true;
-          else if (JSON.stringify(vi) !== JSON.stringify(pi)) anyDiff = true;
-        }
-        status = anyDiff ? "changed" : "same";
-      } else {
-        const keys = new Set([...Object.keys(vObj), ...Object.keys(pObj)]);
-        let anyDiff = false;
-        for (const k of keys) {
-          const hasV = k in vObj;
-          const hasP = k in pObj;
-          if (hasV !== hasP) {
-            anyDiff = true;
-            break;
-          }
-          if (JSON.stringify(vObj[k]) !== JSON.stringify(pObj[k])) {
-            anyDiff = true;
-            break;
-          }
-        }
-        status = anyDiff ? "changed" : "same";
-      }
+      // 容器：区分"纯新增"（只增不减、无修改 → added）与"变更"（有删除/修改 → changed）
+      status = containerStatus(value, prevValue);
     } else {
       status =
         JSON.stringify(value) === JSON.stringify(prevValue) ? "same" : "changed";
@@ -391,7 +445,11 @@ function JsonTree({
       prevValue && typeof prevValue === "object" && !Array.isArray(prevValue)
         ? (prevValue as Record<string, unknown>)
         : {};
-    return [...new Set([...Object.keys(vObj), ...Object.keys(pObj)])];
+    return [
+      ...new Set([...Object.keys(vObj), ...Object.keys(pObj)]),
+      // 仅过滤"被删除"的 cache_control（prev 有、curr 无）：缓存策略调整非内容变更，
+      // 不展示其移除节点；新增/值变化仍正常展示。
+    ].filter((k) => !(k === "cache_control" && k in pObj && !(k in vObj)));
   })();
 
   return (
@@ -589,8 +647,14 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
       prev: prevObj[k],
     }));
     entries.sort((a, b) => {
-      const aSame = JSON.stringify(a.curr) === JSON.stringify(a.prev);
-      const bSame = JSON.stringify(b.curr) === JSON.stringify(b.prev);
+      const aSame =
+        a.prev === undefined
+          ? a.curr === undefined
+          : deepEqualIgnoringCacheControlRemoval(a.curr, a.prev);
+      const bSame =
+        b.prev === undefined
+          ? b.curr === undefined
+          : deepEqualIgnoringCacheControlRemoval(b.curr, b.prev);
       if (aSame !== bSame) return aSame ? 1 : -1;
       return a.key.localeCompare(b.key);
     });
@@ -616,13 +680,14 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
   const [copied, setCopied] = useState(false);
 
   const hasBody = Boolean(detail?.body);
-  // 变更数 = 有变更的顶层 body key 数
+  // 变更数 = 顶层 body key 中"真正变更"（删除/修改）的个数；纯新增（added）不算变更
   const diffCount = topLevelDiffTrees.filter((t) => {
+    if (t.curr === undefined && t.prev === undefined) return false;
     if (t.curr === undefined || t.prev === undefined) {
-      // 一侧不存在 → 视为变更（纯新增或纯删除）
-      return t.curr !== undefined || t.prev !== undefined;
+      // 一侧不存在：prev 有 curr 无 → 删除（算变更）；curr 有 prev 无 → 新增（不算）
+      return t.prev !== undefined;
     }
-    return JSON.stringify(t.curr) !== JSON.stringify(t.prev);
+    return containerStatus(t.curr, t.prev) === "changed";
   }).length;
 
   return (
