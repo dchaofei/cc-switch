@@ -3253,6 +3253,8 @@
       "rawTree": "树",
       "rawText": "文本",
       "copyBlockJson": "复制 JSON"
-    }
+    },
+    "sessionIdLabel": "session",
+    "refresh": "刷新"
   }
 }

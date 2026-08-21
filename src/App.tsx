@@ -184,7 +184,12 @@ function App() {
   const sharedFeatureApp: AppId =
     activeApp === "claude-desktop" ? "claude" : activeApp;
   const [currentView, setCurrentView] = useState<View>(getInitialView);
-  const [sessionLogsSessionId, setSessionLogsSessionId] = useState<string | null>(null);
+  const [sessionLogsSessionId, setSessionLogsSessionId] = useState<
+    string | null
+  >(null);
+  const [sessionLogsTitle, setSessionLogsTitle] = useState<string | undefined>(
+    undefined,
+  );
   const [skillsDiscoverySource, setSkillsDiscoverySource] =
     useState<SkillsPageSource>("repos");
   const [settingsDefaultTab, setSettingsDefaultTab] = useState("general");
@@ -1085,8 +1090,9 @@ function App() {
             <SessionManagerPage
               key={sharedFeatureApp}
               appId={sharedFeatureApp}
-              onOpenSessionLogs={(sessionId) => {
+              onOpenSessionLogs={(sessionId, title) => {
                 setSessionLogsSessionId(sessionId);
+                setSessionLogsTitle(title);
                 setCurrentView("sessionLogs");
               }}
             />
@@ -1096,8 +1102,10 @@ function App() {
             <SessionRequestLogsPage
               key={`${sharedFeatureApp}-${sessionLogsSessionId}`}
               sessionId={sessionLogsSessionId}
+              sessionTitle={sessionLogsTitle}
               onBack={() => {
                 setSessionLogsSessionId(null);
+                setSessionLogsTitle(undefined);
                 setCurrentView("sessions");
               }}
             />

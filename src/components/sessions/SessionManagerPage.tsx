@@ -195,7 +195,7 @@ export function SessionManagerPage({
   onOpenSessionLogs,
 }: {
   appId: string;
-  onOpenSessionLogs?: (sessionId: string) => void;
+  onOpenSessionLogs?: (sessionId: string, title?: string) => void;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -1583,7 +1583,10 @@ export function SessionManagerPage({
                                 variant="outline"
                                 className="gap-1.5"
                                 onClick={() =>
-                                  onOpenSessionLogs(selectedSession.sessionId)
+                                  onOpenSessionLogs(
+                                    selectedSession.sessionId,
+                                    selectedSession.title,
+                                  )
                                 }
                               >
                                 <FileSearch className="size-3.5" />
@@ -1596,7 +1599,8 @@ export function SessionManagerPage({
                             </TooltipTrigger>
                             <TooltipContent>
                               {t("sessionManager.requestLogsTooltip", {
-                                defaultValue: "查看该会话的请求体记录（含 diff 比对）",
+                                defaultValue:
+                                  "查看该会话的请求体记录（含 diff 比对）",
                               })}
                             </TooltipContent>
                           </Tooltip>

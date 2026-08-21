@@ -12,9 +12,16 @@ import {
   FileSearch,
   Info,
   Loader2,
+  RefreshCw,
   XCircle,
 } from "lucide-react";
-import { requestLogsApi, type RequestLogEntry, type RequestLogDetail, type ResponseBlock, parseResponseBlocks } from "@/lib/api/requestLogs";
+import {
+  requestLogsApi,
+  type RequestLogEntry,
+  type RequestLogDetail,
+  type ResponseBlock,
+  parseResponseBlocks,
+} from "@/lib/api/requestLogs";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -82,7 +89,9 @@ function arrayItemSummary(v: unknown): string {
       const t = co.type;
       if (typeof t === "string" && t === "tool_use") {
         const name = co.name;
-        return typeof name === "string" && name ? `tool_use:${name}` : "tool_use";
+        return typeof name === "string" && name
+          ? `tool_use:${name}`
+          : "tool_use";
       }
       return typeof t === "string" ? t : "";
     });
@@ -127,14 +136,16 @@ function CacheHitBadge({
   entry,
   className,
 }: {
-  entry: { inputTokens: number; cacheReadTokens: number; cacheCreationTokens: number };
+  entry: {
+    inputTokens: number;
+    cacheReadTokens: number;
+    cacheCreationTokens: number;
+  };
   className?: string;
 }) {
   const rate = cacheHitRate(entry);
   if (rate === null) {
-    return (
-      <span className={cn("text-muted-foreground/60", className)}>—</span>
-    );
+    return <span className={cn("text-muted-foreground/60", className)}>—</span>;
   }
   const color =
     rate >= 50
@@ -158,7 +169,10 @@ type KeyStatus = "added" | "removed" | "changed" | "same" | "noCompare";
  * 非提示词内容变更）。其余情况（cache_control 新增、值变化、以及其他字段任何
  * 变化）都照常视为差异。
  */
-function deepEqualIgnoringCacheControlRemoval(curr: unknown, prev: unknown): boolean {
+function deepEqualIgnoringCacheControlRemoval(
+  curr: unknown,
+  prev: unknown,
+): boolean {
   if (curr === prev) return true;
   if (
     curr === null ||
@@ -329,7 +343,8 @@ function JsonTree({
     setTimeout(() => setCopied(false), 1200);
   };
 
-  const isObject = value !== null && typeof value === "object" && !Array.isArray(value);
+  const isObject =
+    value !== null && typeof value === "object" && !Array.isArray(value);
   const isArray = Array.isArray(value);
   const isContainer = isObject || isArray;
   const hasCompare = prevValue !== undefined;
@@ -348,7 +363,9 @@ function JsonTree({
       status = containerStatus(value, prevValue);
     } else {
       status =
-        JSON.stringify(value) === JSON.stringify(prevValue) ? "same" : "changed";
+        JSON.stringify(value) === JSON.stringify(prevValue)
+          ? "same"
+          : "changed";
     }
   }
 
@@ -361,7 +378,9 @@ function JsonTree({
   const [open, setOpen] = useState(() => {
     if (persistedOpen !== undefined) return persistedOpen;
     if (defaultExpandAll) return true;
-    return depth <= 0 || (isContainer && status !== "same" && status !== "noCompare");
+    return (
+      depth <= 0 || (isContainer && status !== "same" && status !== "noCompare")
+    );
   });
   // 用户手动点击折叠/展开时，回调父级持久化该路径状态
   const toggle = () => {
@@ -370,7 +389,9 @@ function JsonTree({
     onToggle?.(path, next);
   };
   // 本节点"全展开/全折叠"指令（点节点行旁的图标触发；key 全局递增保证每次点击都生效）
-  const [localSignal, setLocalSignal] = useState<ExpandSignal | undefined>(undefined);
+  const [localSignal, setLocalSignal] = useState<ExpandSignal | undefined>(
+    undefined,
+  );
   const dispatchLocal = (mode: "expand" | "collapse") => {
     globalSignalKey += 1;
     setLocalSignal({ mode, key: globalSignalKey });
@@ -403,9 +424,15 @@ function JsonTree({
     // 已删除的 key：显示旧值；变更的 key：显示 旧值 → 新值
     const displayVal =
       status === "removed" && prevValue !== undefined ? prevValue : value;
-    const isLongText = typeof displayVal === "string" && displayVal.length > 120;
+    const isLongText =
+      typeof displayVal === "string" && displayVal.length > 120;
     const badge = status !== "same" && status !== "noCompare" && (
-      <span className={cn("text-[9px] px-1 rounded uppercase mt-0.5", statusBadge[status])}>
+      <span
+        className={cn(
+          "text-[9px] px-1 rounded uppercase mt-0.5",
+          statusBadge[status],
+        )}
+      >
         {t(`sessionLogs.diff.${status}`, { defaultValue: status })}
       </span>
     );
@@ -413,7 +440,9 @@ function JsonTree({
     const changeCompare =
       status === "changed" && prevValue !== undefined ? (
         <span className="block text-[10px] text-muted-foreground/80">
-          <span className="line-through opacity-70">{shortPreview(prevValue)}</span>
+          <span className="line-through opacity-70">
+            {shortPreview(prevValue)}
+          </span>
           <span className="mx-1">→</span>
           <span>{shortPreview(value)}</span>
         </span>
@@ -447,7 +476,9 @@ function JsonTree({
                   {displayVal}
                 </span>
               ) : (
-                <span className="text-foreground">{shortPreview(displayVal)}</span>
+                <span className="text-foreground">
+                  {shortPreview(displayVal)}
+                </span>
               )}
             </span>
             <span className="mt-0.5 flex items-center gap-1 shrink-0">
@@ -474,7 +505,9 @@ function JsonTree({
           <span className={cn("font-mono text-xs", statusClasses[status])}>
             <span className="text-muted-foreground/70">{label}: </span>
             {status === "removed" ? (
-              <span className="line-through opacity-80">{shortPreview(displayVal)}</span>
+              <span className="line-through opacity-80">
+                {shortPreview(displayVal)}
+              </span>
             ) : (
               <span>{shortPreview(displayVal)}</span>
             )}
@@ -518,13 +551,17 @@ function JsonTree({
             statusClasses[status],
           )}
         >
-          {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
+          {open ? (
+            <ChevronDown className="size-3 shrink-0" />
+          ) : (
+            <ChevronRight className="size-3 shrink-0" />
+          )}
           <span className="font-medium">
             {label}
             {isArray ? ` [${(value as unknown[]).length}]` : ""}
           </span>
           {/* 数组下标行摘要：messages[i] 不展开也能看到 role / content type / tool 名 */}
-          {isArrayElement && (
+          {isArrayElement &&
             (() => {
               const summary = arrayItemSummary(value);
               return summary ? (
@@ -532,10 +569,14 @@ function JsonTree({
                   {summary}
                 </span>
               ) : null;
-            })()
-          )}
+            })()}
           {status !== "same" && status !== "noCompare" && (
-            <span className={cn("text-[9px] px-1 rounded uppercase", statusBadge[status])}>
+            <span
+              className={cn(
+                "text-[9px] px-1 rounded uppercase",
+                statusBadge[status],
+              )}
+            >
               {t(`sessionLogs.diff.${status}`, { defaultValue: status })}
             </span>
           )}
@@ -550,8 +591,12 @@ function JsonTree({
               type="button"
               title={
                 childrenAllOpen
-                  ? t("sessionLogs.collapseAll", { defaultValue: "折叠所有子节点" })
-                  : t("sessionLogs.expandAll", { defaultValue: "展开所有子节点" })
+                  ? t("sessionLogs.collapseAll", {
+                      defaultValue: "折叠所有子节点",
+                    })
+                  : t("sessionLogs.expandAll", {
+                      defaultValue: "展开所有子节点",
+                    })
               }
               onClick={(e) => {
                 e.stopPropagation();
@@ -559,7 +604,11 @@ function JsonTree({
               }}
               className="text-muted-foreground hover:text-foreground"
             >
-              {childrenAllOpen ? <ChevronsUp className="size-3.5" /> : <ChevronsDown className="size-3.5" />}
+              {childrenAllOpen ? (
+                <ChevronsUp className="size-3.5" />
+              ) : (
+                <ChevronsDown className="size-3.5" />
+              )}
             </button>
           </span>
         </button>
@@ -570,11 +619,17 @@ function JsonTree({
             <div className="text-xs text-muted-foreground pl-1">∅</div>
           )}
           {containerKeys.map((k, idx) => {
-            const v = isArray ? (value as unknown[])[idx] : (value as Record<string, unknown>)[k];
+            const v = isArray
+              ? (value as unknown[])[idx]
+              : (value as Record<string, unknown>)[k];
             const p = (() => {
               if (!hasCompare) return undefined;
               if (isArray && Array.isArray(prevValue)) return prevValue[idx];
-              if (!isArray && typeof prevValue === "object" && prevValue !== null) {
+              if (
+                !isArray &&
+                typeof prevValue === "object" &&
+                prevValue !== null
+              ) {
                 return (prevValue as Record<string, unknown>)[k];
               }
               return undefined;
@@ -618,7 +673,9 @@ function JsonTree({
 function blockContentOf(block: ResponseBlock): Record<string, unknown> {
   return (
     (block.contentBlock as Record<string, unknown>) ??
-    ((block as unknown as Record<string, unknown>).content_block as Record<string, unknown> | undefined) ??
+    ((block as unknown as Record<string, unknown>).content_block as
+      | Record<string, unknown>
+      | undefined) ??
     {}
   );
 }
@@ -629,14 +686,21 @@ function assembleBlockText(block: ResponseBlock): string {
   const contentBlock = blockContentOf(block);
   // 从 content_block_start 里取已就位的字段（text/thinking 块有时 start 即带全文）
   const staticText =
-    (type === "text" && typeof contentBlock.text === "string" ? contentBlock.text : "") ||
-    (type === "thinking" && typeof contentBlock.thinking === "string" ? contentBlock.thinking : "") ||
+    (type === "text" && typeof contentBlock.text === "string"
+      ? contentBlock.text
+      : "") ||
+    (type === "thinking" && typeof contentBlock.thinking === "string"
+      ? contentBlock.thinking
+      : "") ||
     "";
   // 从 deltas 里拼接增量
   const parts: string[] = [];
   for (const d of block.deltas ?? []) {
     const dt = (d as Record<string, unknown>).type as string | undefined;
-    if (dt === "text_delta" && typeof (d as Record<string, unknown>).text === "string") {
+    if (
+      dt === "text_delta" &&
+      typeof (d as Record<string, unknown>).text === "string"
+    ) {
       parts.push((d as Record<string, unknown>).text as string);
     } else if (
       dt === "thinking_delta" &&
@@ -656,7 +720,10 @@ function assembleBlockText(block: ResponseBlock): string {
 /** 拼接 tool_use 的 input JSON：静态 input + 所有 input_json_delta 的 partial_json。 */
 function assembleToolInput(block: ResponseBlock): unknown {
   const contentBlock = blockContentOf(block);
-  if (contentBlock.input && Object.keys(contentBlock.input as object).length > 0) {
+  if (
+    contentBlock.input &&
+    Object.keys(contentBlock.input as object).length > 0
+  ) {
     return contentBlock.input;
   }
   let raw = "";
@@ -675,7 +742,13 @@ function assembleToolInput(block: ResponseBlock): unknown {
 }
 
 /** 块原始 JSON 的两种视图：JsonTree 树 / 原始文本（可一键复制）。 */
-function BlockRawJson({ block, t }: { block: ResponseBlock; t: (k: string, o?: Record<string, unknown>) => string }) {
+function BlockRawJson({
+  block,
+  t,
+}: {
+  block: ResponseBlock;
+  t: (k: string, o?: Record<string, unknown>) => string;
+}) {
   const [view, setView] = useState<"tree" | "text">("tree");
   const [copied, setCopied] = useState(false);
 
@@ -703,7 +776,9 @@ function BlockRawJson({ block, t }: { block: ResponseBlock; t: (k: string, o?: R
             onClick={() => setView("tree")}
             className={cn(
               "px-1.5 py-0.5 text-[10px] rounded transition-colors",
-              view === "tree" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+              view === "tree"
+                ? "bg-primary/10 text-primary"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             {t("sessionLogs.response.rawTree", { defaultValue: "树" })}
@@ -713,7 +788,9 @@ function BlockRawJson({ block, t }: { block: ResponseBlock; t: (k: string, o?: R
             onClick={() => setView("text")}
             className={cn(
               "px-1.5 py-0.5 text-[10px] rounded transition-colors",
-              view === "text" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+              view === "text"
+                ? "bg-primary/10 text-primary"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             {t("sessionLogs.response.rawText", { defaultValue: "文本" })}
@@ -724,10 +801,16 @@ function BlockRawJson({ block, t }: { block: ResponseBlock; t: (k: string, o?: R
           onClick={() => void copy()}
           className="text-[10px] text-muted-foreground hover:text-foreground underline underline-offset-2"
         >
-          {copied ? <Check className="size-3 inline-block mr-0.5" /> : <Copy className="size-3 inline-block mr-0.5" />}
+          {copied ? (
+            <Check className="size-3 inline-block mr-0.5" />
+          ) : (
+            <Copy className="size-3 inline-block mr-0.5" />
+          )}
           {copied
             ? t("sessionLogs.copied", { defaultValue: "已复制" })
-            : t("sessionLogs.response.copyBlockJson", { defaultValue: "复制 JSON" })}
+            : t("sessionLogs.response.copyBlockJson", {
+                defaultValue: "复制 JSON",
+              })}
         </button>
       </div>
       {view === "tree" ? (
@@ -753,7 +836,13 @@ function BlockRawJson({ block, t }: { block: ResponseBlock; t: (k: string, o?: R
 }
 
 /** 单块渲染。interrupted = 只有 start 没有 stop（异常中断/截断）。 */
-function ResponseBlockItem({ block, t }: { block: ResponseBlock; t: (k: string, o?: Record<string, unknown>) => string }) {
+function ResponseBlockItem({
+  block,
+  t,
+}: {
+  block: ResponseBlock;
+  t: (k: string, o?: Record<string, unknown>) => string;
+}) {
   const [open, setOpen] = useState(block.type === "tool_use"); // tool_use 默认展开，其余折叠
   const [showRaw, setShowRaw] = useState(false);
   const type = block.type;
@@ -773,13 +862,24 @@ function ResponseBlockItem({ block, t }: { block: ResponseBlock; t: (k: string, 
           onClick={() => setOpen((v) => !v)}
           className="w-full flex items-center gap-2 px-3 py-1.5 text-left"
         >
-          <span className="text-[10px] font-mono text-muted-foreground shrink-0">#{block.index}</span>
-          <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
+          <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+            #{block.index}
+          </span>
+          <ChevronRight
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform",
+              open && "rotate-90",
+            )}
+          />
           <span className="text-xs font-medium shrink-0">tool_use</span>
-          <span className="text-xs text-muted-foreground truncate">{toolName}</span>
+          <span className="text-xs text-muted-foreground truncate">
+            {toolName}
+          </span>
           {interrupted && (
             <Badge variant="destructive" className="text-[10px] shrink-0">
-              {t("sessionLogs.response.interrupted", { defaultValue: "未完整接收" })}
+              {t("sessionLogs.response.interrupted", {
+                defaultValue: "未完整接收",
+              })}
             </Badge>
           )}
         </button>
@@ -810,17 +910,17 @@ function ResponseBlockItem({ block, t }: { block: ResponseBlock; t: (k: string, 
             className="text-[10px] text-muted-foreground hover:text-foreground underline underline-offset-2"
           >
             {showRaw
-              ? t("sessionLogs.response.hideRaw", { defaultValue: "收起原始 JSON" })
-              : t("sessionLogs.response.showRaw", { defaultValue: "查看原始 JSON" })}
+              ? t("sessionLogs.response.hideRaw", {
+                  defaultValue: "收起原始 JSON",
+                })
+              : t("sessionLogs.response.showRaw", {
+                  defaultValue: "查看原始 JSON",
+                })}
           </button>
           {showRaw && (
-
             <div className="mt-1">
-
               <BlockRawJson block={block} t={t} />
-
             </div>
-
           )}
         </div>
       </div>
@@ -836,12 +936,23 @@ function ResponseBlockItem({ block, t }: { block: ResponseBlock; t: (k: string, 
           onClick={() => setOpen((v) => !v)}
           className="w-full flex items-center gap-2 px-3 py-1.5 text-left"
         >
-          <span className="text-[10px] font-mono text-muted-foreground shrink-0">#{block.index}</span>
-          <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
-          <span className="text-xs font-medium italic text-muted-foreground shrink-0">thinking</span>
+          <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+            #{block.index}
+          </span>
+          <ChevronRight
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform",
+              open && "rotate-90",
+            )}
+          />
+          <span className="text-xs font-medium italic text-muted-foreground shrink-0">
+            thinking
+          </span>
           {interrupted && (
             <Badge variant="destructive" className="text-[10px] shrink-0">
-              {t("sessionLogs.response.interrupted", { defaultValue: "未完整接收" })}
+              {t("sessionLogs.response.interrupted", {
+                defaultValue: "未完整接收",
+              })}
             </Badge>
           )}
         </button>
@@ -859,17 +970,17 @@ function ResponseBlockItem({ block, t }: { block: ResponseBlock; t: (k: string, 
             className="text-[10px] text-muted-foreground hover:text-foreground underline underline-offset-2"
           >
             {showRaw
-              ? t("sessionLogs.response.hideRaw", { defaultValue: "收起原始 JSON" })
-              : t("sessionLogs.response.showRaw", { defaultValue: "查看原始 JSON" })}
+              ? t("sessionLogs.response.hideRaw", {
+                  defaultValue: "收起原始 JSON",
+                })
+              : t("sessionLogs.response.showRaw", {
+                  defaultValue: "查看原始 JSON",
+                })}
           </button>
           {showRaw && (
-
             <div className="mt-1">
-
               <BlockRawJson block={block} t={t} />
-
             </div>
-
           )}
         </div>
       </div>
@@ -881,11 +992,15 @@ function ResponseBlockItem({ block, t }: { block: ResponseBlock; t: (k: string, 
   return (
     <div className="rounded-md border bg-muted/20">
       <div className="flex items-center gap-2 px-3 py-1.5">
-        <span className="text-[10px] font-mono text-muted-foreground shrink-0">#{block.index}</span>
+        <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+          #{block.index}
+        </span>
         <span className="text-xs font-medium shrink-0">{type || "text"}</span>
         {interrupted && (
           <Badge variant="destructive" className="text-[10px] shrink-0">
-            {t("sessionLogs.response.interrupted", { defaultValue: "未完整接收" })}
+            {t("sessionLogs.response.interrupted", {
+              defaultValue: "未完整接收",
+            })}
           </Badge>
         )}
       </div>
@@ -901,17 +1016,17 @@ function ResponseBlockItem({ block, t }: { block: ResponseBlock; t: (k: string, 
           className="text-[10px] text-muted-foreground hover:text-foreground underline underline-offset-2"
         >
           {showRaw
-            ? t("sessionLogs.response.hideRaw", { defaultValue: "收起原始 JSON" })
-            : t("sessionLogs.response.showRaw", { defaultValue: "查看原始 JSON" })}
+            ? t("sessionLogs.response.hideRaw", {
+                defaultValue: "收起原始 JSON",
+              })
+            : t("sessionLogs.response.showRaw", {
+                defaultValue: "查看原始 JSON",
+              })}
         </button>
         {showRaw && (
-
           <div className="mt-1">
-
             <BlockRawJson block={block} t={t} />
-
           </div>
-
         )}
       </div>
     </div>
@@ -928,7 +1043,10 @@ function ResponseSection({
 }) {
   const [tab, setTab] = useState<"blocks" | "raw">("blocks");
   const [copied, setCopied] = useState(false);
-  const envelope = useMemo(() => parseResponseBlocks(detail.responseBlocks), [detail.responseBlocks]);
+  const envelope = useMemo(
+    () => parseResponseBlocks(detail.responseBlocks),
+    [detail.responseBlocks],
+  );
   const blocks = envelope?.blocks ?? [];
   const streamComplete = envelope?.complete ?? true;
 
@@ -954,7 +1072,8 @@ function ResponseSection({
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <Info className="size-3.5" />
         {t("sessionLogs.response.none", {
-          defaultValue: "该请求未记录响应（非流式、未启用记录，或响应体超限）。",
+          defaultValue:
+            "该请求未记录响应（非流式、未启用记录，或响应体超限）。",
         })}
       </div>
     );
@@ -969,7 +1088,9 @@ function ResponseSection({
             onClick={() => setTab("blocks")}
             className={cn(
               "px-2 py-0.5 text-[11px] rounded transition-colors",
-              tab === "blocks" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+              tab === "blocks"
+                ? "bg-primary/10 text-primary"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             {t("sessionLogs.response.blocksTab", { defaultValue: "分块展示" })}
@@ -979,17 +1100,30 @@ function ResponseSection({
             onClick={() => setTab("raw")}
             className={cn(
               "px-2 py-0.5 text-[11px] rounded transition-colors",
-              tab === "raw" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+              tab === "raw"
+                ? "bg-primary/10 text-primary"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             {t("sessionLogs.response.rawTab", { defaultValue: "原始文本" })}
           </button>
         </div>
-        <Button variant="outline" size="sm" onClick={() => void copyRaw()} className="gap-1.5">
-          {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void copyRaw()}
+          className="gap-1.5"
+        >
+          {copied ? (
+            <Check className="size-3.5" />
+          ) : (
+            <Copy className="size-3.5" />
+          )}
           {copied
             ? t("sessionLogs.copied", { defaultValue: "已复制" })
-            : t("sessionLogs.response.copyRaw", { defaultValue: "复制原始响应" })}
+            : t("sessionLogs.response.copyRaw", {
+                defaultValue: "复制原始响应",
+              })}
         </Button>
       </div>
 
@@ -1029,10 +1163,16 @@ function ResponseSection({
 
 interface SessionRequestLogsPageProps {
   sessionId: string;
+  /** 会话标题（从会话管理页传入，展示在顶部） */
+  sessionTitle?: string;
   onBack: () => void;
 }
 
-export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogsPageProps) {
+export function SessionRequestLogsPage({
+  sessionId,
+  sessionTitle,
+  onBack,
+}: SessionRequestLogsPageProps) {
   const { t } = useTranslation();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showSame, setShowSame] = useState(false);
@@ -1056,12 +1196,16 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
   };
 
   // 当前记录的展开状态（供 JsonTree 初始展开判断）
-  const currentExpanded = selectedId ? (expandedByRecord[selectedId] ?? new Map()) : new Map();
+  const currentExpanded = selectedId
+    ? (expandedByRecord[selectedId] ?? new Map())
+    : new Map();
 
   const {
     data: entries = [],
     isLoading: loadingList,
+    isFetching: fetchingList,
     error: listError,
+    refetch: refetchList,
   } = useQuery({
     queryKey: ["requestLogs", "session", sessionId],
     queryFn: () => requestLogsApi.listBySession(sessionId),
@@ -1070,7 +1214,8 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
 
   const { data: detail } = useQuery({
     queryKey: ["requestLogs", "detail", selectedId],
-    queryFn: () => (selectedId ? requestLogsApi.getDetail(selectedId) : Promise.resolve(null)),
+    queryFn: () =>
+      selectedId ? requestLogsApi.getDetail(selectedId) : Promise.resolve(null),
     enabled: Boolean(selectedId),
     staleTime: 30_000,
   });
@@ -1084,11 +1229,12 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
       ? entries[selectedIndex + 1]
       : undefined;
 
-  const {
-    data: prevDetail,
-  } = useQuery({
+  const { data: prevDetail } = useQuery({
     queryKey: ["requestLogs", "detail", prevEntry?.requestId],
-    queryFn: () => (prevEntry ? requestLogsApi.getDetail(prevEntry.requestId) : Promise.resolve(null)),
+    queryFn: () =>
+      prevEntry
+        ? requestLogsApi.getDetail(prevEntry.requestId)
+        : Promise.resolve(null),
     enabled: Boolean(prevEntry),
     staleTime: 30_000,
   });
@@ -1097,12 +1243,18 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
   useEffect(() => {
     if (entries.length === 0) {
       setSelectedId(null);
-    } else if (!selectedId || !entries.some((e) => e.requestId === selectedId)) {
+    } else if (
+      !selectedId ||
+      !entries.some((e) => e.requestId === selectedId)
+    ) {
       setSelectedId(entries[0].requestId);
     }
   }, [entries, selectedId]);
 
-  const currJson = useMemo(() => (detail ? parseBody(detail.body) : undefined), [detail]);
+  const currJson = useMemo(
+    () => (detail ? parseBody(detail.body) : undefined),
+    [detail],
+  );
   const prevJson = useMemo(
     () => (prevDetail ? parseBody(prevDetail.body) : undefined),
     [prevDetail],
@@ -1181,19 +1333,34 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
     <div className="flex-1 min-h-0 overflow-hidden flex flex-col px-6 pt-4 pb-4 gap-4">
       {/* 顶部标题栏 */}
       <div className="flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="sm" onClick={onBack} className="gap-1.5">
+        <div className="flex items-center gap-3 min-w-0">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onBack}
+            className="gap-1.5 shrink-0"
+          >
             <ArrowLeft className="size-4" />
             {t("sessionLogs.back", { defaultValue: "返回" })}
           </Button>
-          <div className="flex items-center gap-2">
-            <FileSearch className="size-4 text-muted-foreground" />
-            <h2 className="text-sm font-semibold">
-              {t("sessionLogs.title", { defaultValue: "会话请求记录" })}
-            </h2>
+          <div className="flex items-center gap-2 min-w-0">
+            <FileSearch className="size-4 text-muted-foreground shrink-0" />
+            <div className="flex flex-col min-w-0">
+              <h2 className="text-base font-bold leading-tight flex items-center gap-2">
+                {sessionTitle ? (
+                  <span className="truncate max-w-[360px]">{sessionTitle}</span>
+                ) : (
+                  t("sessionLogs.title", { defaultValue: "会话请求记录" })
+                )}
+              </h2>
+              <span className="text-[11px] font-mono text-muted-foreground/70 leading-tight">
+                {t("sessionLogs.sessionIdLabel", { defaultValue: "session" })}:{" "}
+                {sessionId}
+              </span>
+            </div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <Button
             variant={showSame ? "secondary" : "outline"}
             size="sm"
@@ -1224,13 +1391,27 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
         <div className="flex-1 min-h-0 grid gap-4 md:grid-cols-[360px_1fr]">
           {/* 左：记录列表 */}
           <Card className="flex flex-col flex-1 min-h-0 overflow-hidden">
-            <CardHeader className="py-3 px-4 border-b shrink-0">
+            <CardHeader className="py-3 px-4 border-b shrink-0 flex-row items-center justify-between space-y-0">
               <CardTitle className="text-sm">
                 {t("sessionLogs.listTitle", {
                   defaultValue: `请求记录（${entries.length}）`,
                   count: entries.length,
                 })}
               </CardTitle>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7 shrink-0"
+                onClick={() => void refetchList()}
+                disabled={fetchingList}
+                title={t("sessionLogs.refresh", { defaultValue: "刷新记录" })}
+              >
+                {fetchingList ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="size-3.5" />
+                )}
+              </Button>
             </CardHeader>
             <ScrollArea className="flex-1 min-h-0">
               <div className="p-2 space-y-1">
@@ -1255,7 +1436,11 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
                         <div className="flex items-center gap-2 shrink-0">
                           <CacheHitBadge entry={entry} />
                           <Badge
-                            variant={entry.statusCode >= 400 ? "destructive" : "secondary"}
+                            variant={
+                              entry.statusCode >= 400
+                                ? "destructive"
+                                : "secondary"
+                            }
                             className="text-[10px] shrink-0"
                           >
                             {entry.statusCode}
@@ -1265,13 +1450,21 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
                       <div className="flex items-center gap-1.5 mt-1 text-[11px] text-muted-foreground truncate">
                         <span>{entry.model || "—"}</span>
                         <span className="opacity-50">·</span>
-                        <span title={`总输入 ${entry.inputTokens} - 命中 ${entry.cacheReadTokens}`}>
-                          ↓{Math.max(0, entry.inputTokens - entry.cacheReadTokens)}
+                        <span
+                          title={`总输入 ${entry.inputTokens} - 命中 ${entry.cacheReadTokens}`}
+                        >
+                          ↓
+                          {Math.max(
+                            0,
+                            entry.inputTokens - entry.cacheReadTokens,
+                          )}
                         </span>
                         <span>↑{entry.outputTokens}</span>
                         <span>⟳{entry.cacheReadTokens}</span>
                         {entry.errorMessage && (
-                          <span className="text-destructive truncate">⚠ {entry.errorMessage}</span>
+                          <span className="text-destructive truncate">
+                            ⚠ {entry.errorMessage}
+                          </span>
                         )}
                       </div>
                     </button>
@@ -1286,7 +1479,9 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
             {!detail ? (
               <CardContent className="flex-1 flex items-center justify-center text-muted-foreground gap-2">
                 <Loader2 className="size-4 animate-spin" />
-                {t("sessionLogs.loadingDetail", { defaultValue: "加载详情..." })}
+                {t("sessionLogs.loadingDetail", {
+                  defaultValue: "加载详情...",
+                })}
               </CardContent>
             ) : (
               <>
@@ -1306,11 +1501,22 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {hasBody && (
-                      <Button variant="outline" size="sm" onClick={() => void copyBody()} className="gap-1.5">
-                        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void copyBody()}
+                        className="gap-1.5"
+                      >
+                        {copied ? (
+                          <Check className="size-3.5" />
+                        ) : (
+                          <Copy className="size-3.5" />
+                        )}
                         {copied
                           ? t("sessionLogs.copied", { defaultValue: "已复制" })
-                          : t("sessionLogs.copyBody", { defaultValue: "复制 Body" })}
+                          : t("sessionLogs.copyBody", {
+                              defaultValue: "复制 Body",
+                            })}
                       </Button>
                     )}
                   </div>
@@ -1319,20 +1525,50 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
                 {/* 元数据摘要 */}
                 <div className="px-4 py-2 border-b flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
                   <span className="flex items-center gap-1">
-                    {t("sessionLogs.meta.hitRate", { defaultValue: "缓存命中率" })}:
+                    {t("sessionLogs.meta.hitRate", {
+                      defaultValue: "缓存命中率",
+                    })}
+                    :
                     <CacheHitBadge entry={detail} />
                   </span>
-                  <span>{t("sessionLogs.meta.miss", { defaultValue: "未命中" })}: {Math.max(0, detail.inputTokens - detail.cacheReadTokens)}</span>
-                  <span>{t("sessionLogs.meta.input", { defaultValue: "总输入" })}: {detail.inputTokens}</span>
-                  <span>{t("sessionLogs.meta.output", { defaultValue: "输出" })}: {detail.outputTokens}</span>
-                  <span>{t("sessionLogs.meta.cacheRead", { defaultValue: "缓存读取" })}: {detail.cacheReadTokens}</span>
-                  <span>{t("sessionLogs.meta.cacheWrite", { defaultValue: "缓存写入" })}: {detail.cacheCreationTokens}</span>
-                  <span>{t("sessionLogs.meta.latency", { defaultValue: "延迟" })}: {detail.latencyMs}ms</span>
+                  <span>
+                    {t("sessionLogs.meta.miss", { defaultValue: "未命中" })}:{" "}
+                    {Math.max(0, detail.inputTokens - detail.cacheReadTokens)}
+                  </span>
+                  <span>
+                    {t("sessionLogs.meta.input", { defaultValue: "总输入" })}:{" "}
+                    {detail.inputTokens}
+                  </span>
+                  <span>
+                    {t("sessionLogs.meta.output", { defaultValue: "输出" })}:{" "}
+                    {detail.outputTokens}
+                  </span>
+                  <span>
+                    {t("sessionLogs.meta.cacheRead", {
+                      defaultValue: "缓存读取",
+                    })}
+                    : {detail.cacheReadTokens}
+                  </span>
+                  <span>
+                    {t("sessionLogs.meta.cacheWrite", {
+                      defaultValue: "缓存写入",
+                    })}
+                    : {detail.cacheCreationTokens}
+                  </span>
+                  <span>
+                    {t("sessionLogs.meta.latency", { defaultValue: "延迟" })}:{" "}
+                    {detail.latencyMs}ms
+                  </span>
                   {detail.rawSize > 0 && (
-                    <span>{t("sessionLogs.meta.size", { defaultValue: "Body" })}: {formatBytes(detail.rawSize)}</span>
+                    <span>
+                      {t("sessionLogs.meta.size", { defaultValue: "Body" })}:{" "}
+                      {formatBytes(detail.rawSize)}
+                    </span>
                   )}
                   {detail.errorMessage && (
-                    <span className="text-destructive">⚠ {detail.errorMessage}</span>
+                    <span className="text-destructive">
+                      ⚠ {detail.errorMessage}
+                    </span>
                   )}
                 </div>
 
@@ -1364,7 +1600,8 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
                   </button>
                   {detail.rawResponseSize > 0 && (
                     <span className="ml-auto text-[10px] text-muted-foreground">
-                      {t("sessionLogs.response.size", { defaultValue: "响应" })}: {formatBytes(detail.rawResponseSize)}
+                      {t("sessionLogs.response.size", { defaultValue: "响应" })}
+                      : {formatBytes(detail.rawResponseSize)}
                     </span>
                   )}
                 </div>
@@ -1375,96 +1612,111 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
                     {detailTab === "response" && (
                       <div key={`resp-${selectedId}`} className="space-y-1">
                         <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
-                          {t("sessionLogs.responseSection", { defaultValue: "响应" })}
+                          {t("sessionLogs.responseSection", {
+                            defaultValue: "响应",
+                          })}
                         </div>
                         <ResponseSection detail={detail} t={t} />
                       </div>
                     )}
                     {/* 请求 tab：body diff + 元数据 */}
                     {detailTab === "request" && (
-                    <>
-                    {!hasBody && (
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <Info className="size-3.5" />
-                        {t("sessionLogs.noBody", {
-                          defaultValue: "该请求未记录 body（超限或未抓取），仅展示元数据。",
-                        })}
-                      </div>
-                    )}
-                    {/* 最早一条（无上一条）→ 不参与 diff，仅展示完整 body 内容 */}
-                    {!prevEntry ? (
-                      <div key={selectedId} className="space-y-3">
-                        <div className="text-xs text-muted-foreground">
-                          {t("sessionLogs.noPrev", {
-                            defaultValue: "这是会话的第一条记录，无上一条可比对，以下为完整请求体。",
-                          })}
-                        </div>
-                        {hasBody && (
-                          <div className="rounded-md border bg-muted/30 p-2 space-y-0.5">
-                            <JsonTree
-                              value={currJson}
-                              prevValue={undefined}
-                              label="body"
-                              depth={0}
-                              showSame
-                              path={["body"]}
-                              persistedState={currentExpanded}
-                              onToggle={(p, o) => selectedId && togglePath(selectedId, p, o)}
-                              parentHasCompare={false}
-                            />
+                      <>
+                        {!hasBody && (
+                          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                            <Info className="size-3.5" />
+                            {t("sessionLogs.noBody", {
+                              defaultValue:
+                                "该请求未记录 body（超限或未抓取），仅展示元数据。",
+                            })}
                           </div>
                         )}
-                      </div>
-                    ) : (
-                      // key=selectedId：切换记录时强制重建整棵树，
-                      // JsonTree 用新记录的 persistedState 重新初始化展开态
-                      <div key={selectedId} className="space-y-3">
-                        {/* body diff：按顶层 key 分组，每个 key 一个可展开 JsonTree */}
-                        {hasBody && (
-                          <div className="space-y-1">
-                            <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
-                              {t("sessionLogs.bodySection", { defaultValue: "请求体" })}
+                        {/* 最早一条（无上一条）→ 不参与 diff，仅展示完整 body 内容 */}
+                        {!prevEntry ? (
+                          <div key={selectedId} className="space-y-3">
+                            <div className="text-xs text-muted-foreground">
+                              {t("sessionLogs.noPrev", {
+                                defaultValue:
+                                  "这是会话的第一条记录，无上一条可比对，以下为完整请求体。",
+                              })}
                             </div>
-                            <div className="rounded-md border bg-muted/30 p-2 space-y-0.5">
-                              {topLevelDiffTrees.map((tree) => (
+                            {hasBody && (
+                              <div className="rounded-md border bg-muted/30 p-2 space-y-0.5">
                                 <JsonTree
-                                  key={tree.key}
-                                  value={tree.curr}
-                                  prevValue={tree.prev}
-                                  label={tree.key}
+                                  value={currJson}
+                                  prevValue={undefined}
+                                  label="body"
                                   depth={0}
-                                  showSame={showSame}
-                                  path={[tree.key]}
+                                  showSame
+                                  path={["body"]}
                                   persistedState={currentExpanded}
-                                  onToggle={(p, o) => selectedId && togglePath(selectedId, p, o)}
-                                  parentHasCompare={Boolean(prevJson)}
+                                  onToggle={(p, o) =>
+                                    selectedId && togglePath(selectedId, p, o)
+                                  }
+                                  parentHasCompare={false}
                                 />
-                              ))}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          // key=selectedId：切换记录时强制重建整棵树，
+                          // JsonTree 用新记录的 persistedState 重新初始化展开态
+                          <div key={selectedId} className="space-y-3">
+                            {/* body diff：按顶层 key 分组，每个 key 一个可展开 JsonTree */}
+                            {hasBody && (
+                              <div className="space-y-1">
+                                <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                                  {t("sessionLogs.bodySection", {
+                                    defaultValue: "请求体",
+                                  })}
+                                </div>
+                                <div className="rounded-md border bg-muted/30 p-2 space-y-0.5">
+                                  {topLevelDiffTrees.map((tree) => (
+                                    <JsonTree
+                                      key={tree.key}
+                                      value={tree.curr}
+                                      prevValue={tree.prev}
+                                      label={tree.key}
+                                      depth={0}
+                                      showSame={showSame}
+                                      path={[tree.key]}
+                                      persistedState={currentExpanded}
+                                      onToggle={(p, o) =>
+                                        selectedId &&
+                                        togglePath(selectedId, p, o)
+                                      }
+                                      parentHasCompare={Boolean(prevJson)}
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                            {/* 元数据：不做 diff，仅展示当前值，放请求体下面 */}
+                            <div className="space-y-1">
+                              <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                                {t("sessionLogs.metaSection", {
+                                  defaultValue: "元数据",
+                                })}
+                              </div>
+                              <div className="rounded-md border bg-muted/30 p-2 space-y-0.5">
+                                <JsonTree
+                                  value={currMetaObj}
+                                  prevValue={undefined}
+                                  label="meta"
+                                  depth={0}
+                                  showSame
+                                  path={["meta"]}
+                                  persistedState={currentExpanded}
+                                  onToggle={(p, o) =>
+                                    selectedId && togglePath(selectedId, p, o)
+                                  }
+                                  parentHasCompare={false}
+                                />
+                              </div>
                             </div>
                           </div>
                         )}
-                        {/* 元数据：不做 diff，仅展示当前值，放请求体下面 */}
-                        <div className="space-y-1">
-                          <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
-                            {t("sessionLogs.metaSection", { defaultValue: "元数据" })}
-                          </div>
-                          <div className="rounded-md border bg-muted/30 p-2 space-y-0.5">
-                            <JsonTree
-                              value={currMetaObj}
-                              prevValue={undefined}
-                              label="meta"
-                              depth={0}
-                              showSame
-                              path={["meta"]}
-                              persistedState={currentExpanded}
-                              onToggle={(p, o) => selectedId && togglePath(selectedId, p, o)}
-                              parentHasCompare={false}
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                    </>
+                      </>
                     )}
                   </div>
                 </ScrollArea>

@@ -1230,7 +1230,9 @@
       "rawTree": "树",
       "rawText": "文本",
       "copyBlockJson": "复制 JSON"
-    }
+    },
+    "sessionIdLabel": "session",
+    "refresh": "刷新"
   },
   "console": {
     "providerSwitchReceived": "收到供应商切换事件:",

@@ -1228,7 +1228,9 @@
       "rawTree": "Tree",
       "rawText": "Text",
       "copyBlockJson": "Copy JSON"
-    }
+    },
+    "sessionIdLabel": "session",
+    "refresh": "Refresh"
   },
   "console": {
     "providerSwitchReceived": "Received provider switch event:",
