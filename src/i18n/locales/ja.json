@@ -3245,5 +3245,14 @@
     "expiredHint": "{{tool}}コマンドを実行してログインを更新してください",
     "queryFailed": "クエリに失敗しました",
     "refresh": "更新"
+  },
+  "sessionLogs": {
+    "response": {
+      "showRaw": "查看原始 JSON",
+      "hideRaw": "收起原始 JSON",
+      "rawTree": "树",
+      "rawText": "文本",
+      "copyBlockJson": "复制 JSON"
+    }
   }
 }

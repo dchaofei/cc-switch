@@ -88,6 +88,11 @@ pub struct RequestLog {
     /// 实际发往上游的请求体（filtered/serialized 后那份，模型真正收到的 body）。
     /// 请求体记录（独立 request_logs.db）用；未抓取时为 None。
     pub upstream_body: Option<Vec<u8>>,
+    /// 流式响应的原始 SSE 文本（模型真正返回的原文），未压缩。
+    /// 响应记录（独立 request_logs.db）用；非流式/未启用/错误路径时为 None。
+    pub response_body: Option<Vec<u8>>,
+    /// 流式响应按 index 拼接好的块数组 JSON 文本（type 无关的通用累积结果）。
+    pub response_blocks: Option<String>,
 }
 
 /// 使用量记录器
@@ -293,6 +298,8 @@ impl<'a> UsageLogger<'a> {
             is_streaming: false,
             cost_multiplier: "1.0".to_string(),
             upstream_body: None,
+            response_body: None,
+            response_blocks: None,
         };
 
         self.log_request(&log)
@@ -335,6 +342,8 @@ impl<'a> UsageLogger<'a> {
             is_streaming,
             cost_multiplier: "1.0".to_string(),
             upstream_body: None,
+            response_body: None,
+            response_blocks: None,
         };
 
         self.log_request(&log)
@@ -468,6 +477,8 @@ impl<'a> UsageLogger<'a> {
         provider_type: Option<String>,
         is_streaming: bool,
         upstream_body: Option<Vec<u8>>,
+        response_body: Option<Vec<u8>>,
+        response_blocks: Option<String>,
     ) -> Result<(), AppError> {
         let pricing = self.get_model_pricing(&pricing_model)?;
 
@@ -505,6 +516,8 @@ impl<'a> UsageLogger<'a> {
             is_streaming,
             cost_multiplier: cost_multiplier.to_string(),
             upstream_body,
+            response_body,
+            response_blocks,
         };
 
         self.log_request(&log)
@@ -541,6 +554,8 @@ mod tests {
             is_streaming: true,
             cost_multiplier: "1".to_string(),
             upstream_body: None,
+            response_body: None,
+            response_blocks: None,
         }
     }
 
@@ -586,6 +601,8 @@ mod tests {
             Some("claude".to_string()),
             false,
             None,
+            None, // response_body
+            None, // response_blocks
         )?;
 
         // 验证记录已插入
@@ -801,6 +818,8 @@ mod tests {
             is_streaming: false,
             cost_multiplier: "1".to_string(),
             upstream_body: None,
+            response_body: None,
+            response_blocks: None,
         };
 
         logger.log_request(&log)?;

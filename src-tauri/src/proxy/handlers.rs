@@ -527,6 +527,7 @@ async fn handle_claude_transform(
             usage_collector,
             timeout_config,
             connection_guard,
+            None, // OpenRouter 转换路径不记录原始响应
         );
 
         let mut headers = axum::http::HeaderMap::new();
@@ -1204,7 +1205,7 @@ async fn handle_codex_responses_namespace_restore(
                 response.bytes_stream(),
                 restore_map,
             );
-        let usage_collector =
+        let (usage_collector, _response_slot) =
             create_usage_collector(ctx, state, status.as_u16(), &CODEX_PARSER_CONFIG);
         let logged_stream = create_logged_passthrough_stream(
             restore_stream,
@@ -1212,6 +1213,7 @@ async fn handle_codex_responses_namespace_restore(
             usage_collector,
             ctx.streaming_timeout_config(),
             connection_guard,
+            None, // Codex namespace restore 转换路径不记录原始响应
         );
 
         let body = axum::body::Body::from_stream(logged_stream);
@@ -1410,6 +1412,7 @@ async fn handle_codex_chat_to_responses_transform(
             usage_collector,
             ctx.streaming_timeout_config(),
             connection_guard,
+            None, // 转换路径不记录原始响应
         );
 
         let mut headers = axum::http::HeaderMap::new();
@@ -1790,6 +1793,7 @@ fn build_codex_anthropic_sse_response(
         usage_collector,
         ctx.streaming_timeout_config(),
         connection_guard,
+        None, // 转换路径不记录原始响应
     );
 
     let mut headers = axum::http::HeaderMap::new();
@@ -2849,6 +2853,8 @@ async fn log_usage(
         None, // provider_type
         is_streaming,
         upstream_body,
+        None, // 非流式：无响应 SSE 记录
+        None, // response_blocks
     ) {
         log::warn!("[USG-001] 记录使用量失败: {e}");
     }

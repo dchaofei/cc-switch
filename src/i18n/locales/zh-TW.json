@@ -3246,5 +3246,14 @@
     "expiredHint": "請執行 {{tool}} 命令重新整理登入",
     "queryFailed": "查詢失敗",
     "refresh": "重新整理"
+  },
+  "sessionLogs": {
+    "response": {
+      "showRaw": "查看原始 JSON",
+      "hideRaw": "收起原始 JSON",
+      "rawTree": "树",
+      "rawText": "文本",
+      "copyBlockJson": "复制 JSON"
+    }
   }
 }

@@ -14,7 +14,7 @@ import {
   Loader2,
   XCircle,
 } from "lucide-react";
-import { requestLogsApi, type RequestLogEntry } from "@/lib/api/requestLogs";
+import { requestLogsApi, type RequestLogEntry, type RequestLogDetail, type ResponseBlock, parseResponseBlocks } from "@/lib/api/requestLogs";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -59,6 +59,53 @@ function shortPreview(value: unknown): string {
   } catch {
     return String(value);
   }
+}
+
+/**
+ * 数组下标行摘要：messages[0] / content 块 这种不展开也能看出是什么。
+ * - 消息对象带 role → 显示 role（user/assistant/system/tool）
+ * - content 是数组 → 显示各元素的 type（text/tool_use/thinking...）
+ * - 元素 type 是 tool_use → 再显示工具名 name
+ * - 块对象（带 type 字段，如 content 数组元素）→ 显示 type（tool_use 带 name）
+ */
+function arrayItemSummary(v: unknown): string {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return "";
+  const obj = v as Record<string, unknown>;
+  const parts: string[] = [];
+  const role = obj.role;
+  if (typeof role === "string" && role) parts.push(role);
+  const content = obj.content;
+  if (Array.isArray(content)) {
+    const types = content.map((c) => {
+      if (c === null || typeof c !== "object") return "";
+      const co = c as Record<string, unknown>;
+      const t = co.type;
+      if (typeof t === "string" && t === "tool_use") {
+        const name = co.name;
+        return typeof name === "string" && name ? `tool_use:${name}` : "tool_use";
+      }
+      return typeof t === "string" ? t : "";
+    });
+    const filtered = types.filter(Boolean);
+    if (filtered.length > 0) {
+      // 多个不同 type 用 · 连接；连续相同只留一个，避免 text text text 刷屏
+      const dedup: string[] = [];
+      for (const s of filtered) {
+        if (dedup[dedup.length - 1] !== s) dedup.push(s);
+      }
+      parts.push(dedup.join(" · "));
+    }
+  }
+  // 块对象（无 role，但有 type）：直接显示 type（tool_use 带 name）
+  if (parts.length === 0) {
+    const t = obj.type;
+    if (typeof t === "string" && t === "tool_use") {
+      const name = obj.name;
+      return typeof name === "string" && name ? `tool_use:${name}` : "tool_use";
+    }
+    if (typeof t === "string" && t) return t;
+  }
+  return parts.join(" · ");
 }
 
 /**
@@ -234,6 +281,8 @@ function JsonTree({
   persistedState,
   onToggle,
   parentHasCompare,
+  defaultExpandAll,
+  isArrayElement,
 }: {
   value: unknown;
   prevValue: unknown;
@@ -252,6 +301,10 @@ function JsonTree({
   onToggle?: (path: string[], open: boolean) => void;
   /** 父级是否在比较（非第一条）。true 且 prevValue 缺失 → 该节点是"新增"而非"无比较" */
   parentHasCompare?: boolean;
+  /** 强制整棵子树默认展开（tool_use 的 input 用；用户仍可手动折叠） */
+  defaultExpandAll?: boolean;
+  /** 本节点是数组的下标元素（父级是数组）。用于下标行显示 role/content 摘要 */
+  isArrayElement?: boolean;
 }) {
   const pathKey = path.join("/");
   const persistedOpen = persistedState.get(pathKey);
@@ -304,8 +357,10 @@ function JsonTree({
   // - 有变更的容器（changed/added/removed）展开，方便直接看到 diff
   // - 未变更的深层容器折叠，避免大数组（如 messages 785 项）撑爆 DOM
   // - 用户手动展开过的路径（persistedOpen）优先于默认策略
+  // - defaultExpandAll（如 tool_use 的 input）强制所有子节点展开
   const [open, setOpen] = useState(() => {
     if (persistedOpen !== undefined) return persistedOpen;
+    if (defaultExpandAll) return true;
     return depth <= 0 || (isContainer && status !== "same" && status !== "noCompare");
   });
   // 用户手动点击折叠/展开时，回调父级持久化该路径状态
@@ -468,6 +523,17 @@ function JsonTree({
             {label}
             {isArray ? ` [${(value as unknown[]).length}]` : ""}
           </span>
+          {/* 数组下标行摘要：messages[i] 不展开也能看到 role / content type / tool 名 */}
+          {isArrayElement && (
+            (() => {
+              const summary = arrayItemSummary(value);
+              return summary ? (
+                <span className="ml-1 font-sans text-[10px] text-muted-foreground/80 truncate">
+                  {summary}
+                </span>
+              ) : null;
+            })()
+          )}
           {status !== "same" && status !== "noCompare" && (
             <span className={cn("text-[9px] px-1 rounded uppercase", statusBadge[status])}>
               {t(`sessionLogs.diff.${status}`, { defaultValue: status })}
@@ -533,9 +599,428 @@ function JsonTree({
                 persistedState={persistedState}
                 onToggle={onToggle}
                 parentHasCompare={hasCompare}
+                defaultExpandAll={defaultExpandAll}
+                isArrayElement={isArray}
               />
             );
           })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// 响应区：按 index 顺序渲染响应块（type 无关），支持分块展示 / 原始文本
+// ============================================================================
+
+/** 取块的 content_block 内容（兼容新旧字段名：contentBlock / content_block）。 */
+function blockContentOf(block: ResponseBlock): Record<string, unknown> {
+  return (
+    (block.contentBlock as Record<string, unknown>) ??
+    ((block as unknown as Record<string, unknown>).content_block as Record<string, unknown> | undefined) ??
+    {}
+  );
+}
+
+/** 把块内容按 type 拼接成展示文本。type 无关的累积结果在这里按类型取字段。 */
+function assembleBlockText(block: ResponseBlock): string {
+  const type = block.type;
+  const contentBlock = blockContentOf(block);
+  // 从 content_block_start 里取已就位的字段（text/thinking 块有时 start 即带全文）
+  const staticText =
+    (type === "text" && typeof contentBlock.text === "string" ? contentBlock.text : "") ||
+    (type === "thinking" && typeof contentBlock.thinking === "string" ? contentBlock.thinking : "") ||
+    "";
+  // 从 deltas 里拼接增量
+  const parts: string[] = [];
+  for (const d of block.deltas ?? []) {
+    const dt = (d as Record<string, unknown>).type as string | undefined;
+    if (dt === "text_delta" && typeof (d as Record<string, unknown>).text === "string") {
+      parts.push((d as Record<string, unknown>).text as string);
+    } else if (
+      dt === "thinking_delta" &&
+      typeof (d as Record<string, unknown>).thinking === "string"
+    ) {
+      parts.push((d as Record<string, unknown>).thinking as string);
+    } else if (
+      dt === "input_json_delta" &&
+      typeof (d as Record<string, unknown>).partial_json === "string"
+    ) {
+      parts.push((d as Record<string, unknown>).partial_json as string);
+    }
+  }
+  return staticText + parts.join("");
+}
+
+/** 拼接 tool_use 的 input JSON：静态 input + 所有 input_json_delta 的 partial_json。 */
+function assembleToolInput(block: ResponseBlock): unknown {
+  const contentBlock = blockContentOf(block);
+  if (contentBlock.input && Object.keys(contentBlock.input as object).length > 0) {
+    return contentBlock.input;
+  }
+  let raw = "";
+  for (const d of block.deltas ?? []) {
+    const dd = d as Record<string, unknown>;
+    if (dd.type === "input_json_delta" && typeof dd.partial_json === "string") {
+      raw += dd.partial_json as string;
+    }
+  }
+  if (!raw) return contentBlock.input ?? {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw; // 无法解析（中断的 JSON 碎片）→ 展示原始文本
+  }
+}
+
+/** 块原始 JSON 的两种视图：JsonTree 树 / 原始文本（可一键复制）。 */
+function BlockRawJson({ block, t }: { block: ResponseBlock; t: (k: string, o?: Record<string, unknown>) => string }) {
+  const [view, setView] = useState<"tree" | "text">("tree");
+  const [copied, setCopied] = useState(false);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(block, null, 2));
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = JSON.stringify(block, null, 2);
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <div>
+      <div className="flex items-center gap-2">
+        <div className="flex items-center gap-0.5 rounded border p-0.5">
+          <button
+            type="button"
+            onClick={() => setView("tree")}
+            className={cn(
+              "px-1.5 py-0.5 text-[10px] rounded transition-colors",
+              view === "tree" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {t("sessionLogs.response.rawTree", { defaultValue: "树" })}
+          </button>
+          <button
+            type="button"
+            onClick={() => setView("text")}
+            className={cn(
+              "px-1.5 py-0.5 text-[10px] rounded transition-colors",
+              view === "text" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {t("sessionLogs.response.rawText", { defaultValue: "文本" })}
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={() => void copy()}
+          className="text-[10px] text-muted-foreground hover:text-foreground underline underline-offset-2"
+        >
+          {copied ? <Check className="size-3 inline-block mr-0.5" /> : <Copy className="size-3 inline-block mr-0.5" />}
+          {copied
+            ? t("sessionLogs.copied", { defaultValue: "已复制" })
+            : t("sessionLogs.response.copyBlockJson", { defaultValue: "复制 JSON" })}
+        </button>
+      </div>
+      {view === "tree" ? (
+        <div className="mt-1 rounded bg-background/60 p-2 overflow-x-auto">
+          <JsonTree
+            value={block as unknown as Record<string, unknown>}
+            prevValue={undefined}
+            label={`block[${block.index}]`}
+            depth={1}
+            showSame
+            path={[`block-${block.index}`]}
+            persistedState={new Map()}
+            parentHasCompare={false}
+          />
+        </div>
+      ) : (
+        <pre className="mt-1 rounded bg-background/60 p-2 max-h-[320px] overflow-auto text-[11px] leading-relaxed select-text whitespace-pre-wrap break-words text-muted-foreground">
+          {JSON.stringify(block, null, 2)}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+/** 单块渲染。interrupted = 只有 start 没有 stop（异常中断/截断）。 */
+function ResponseBlockItem({ block, t }: { block: ResponseBlock; t: (k: string, o?: Record<string, unknown>) => string }) {
+  const [open, setOpen] = useState(block.type === "tool_use"); // tool_use 默认展开，其余折叠
+  const [showRaw, setShowRaw] = useState(false);
+  const type = block.type;
+  const interrupted = !block.complete;
+  const contentBlock = blockContentOf(block);
+
+  if (type === "tool_use") {
+    const toolName =
+      (contentBlock.name as string) ||
+      (contentBlock.id as string) ||
+      t("sessionLogs.response.unknownTool", { defaultValue: "工具" });
+    const input = assembleToolInput(block);
+    return (
+      <div className="rounded-md border bg-muted/20">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="w-full flex items-center gap-2 px-3 py-1.5 text-left"
+        >
+          <span className="text-[10px] font-mono text-muted-foreground shrink-0">#{block.index}</span>
+          <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
+          <span className="text-xs font-medium shrink-0">tool_use</span>
+          <span className="text-xs text-muted-foreground truncate">{toolName}</span>
+          {interrupted && (
+            <Badge variant="destructive" className="text-[10px] shrink-0">
+              {t("sessionLogs.response.interrupted", { defaultValue: "未完整接收" })}
+            </Badge>
+          )}
+        </button>
+        {open && (
+          <div className="px-3 pb-2 space-y-1">
+            <div className="text-[11px] text-muted-foreground">
+              {t("sessionLogs.response.toolInput", { defaultValue: "input" })}
+            </div>
+            <div className="rounded bg-background/60 p-2 overflow-x-auto">
+              <JsonTree
+                value={input}
+                prevValue={undefined}
+                label="input"
+                depth={1}
+                showSame
+                path={["input"]}
+                persistedState={new Map()}
+                parentHasCompare={false}
+                defaultExpandAll
+              />
+            </div>
+          </div>
+        )}
+        <div className="border-t px-3 py-1">
+          <button
+            type="button"
+            onClick={() => setShowRaw((v) => !v)}
+            className="text-[10px] text-muted-foreground hover:text-foreground underline underline-offset-2"
+          >
+            {showRaw
+              ? t("sessionLogs.response.hideRaw", { defaultValue: "收起原始 JSON" })
+              : t("sessionLogs.response.showRaw", { defaultValue: "查看原始 JSON" })}
+          </button>
+          {showRaw && (
+
+            <div className="mt-1">
+
+              <BlockRawJson block={block} t={t} />
+
+            </div>
+
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (type === "thinking") {
+    const text = assembleBlockText(block);
+    return (
+      <div className="rounded-md border bg-muted/10">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="w-full flex items-center gap-2 px-3 py-1.5 text-left"
+        >
+          <span className="text-[10px] font-mono text-muted-foreground shrink-0">#{block.index}</span>
+          <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
+          <span className="text-xs font-medium italic text-muted-foreground shrink-0">thinking</span>
+          {interrupted && (
+            <Badge variant="destructive" className="text-[10px] shrink-0">
+              {t("sessionLogs.response.interrupted", { defaultValue: "未完整接收" })}
+            </Badge>
+          )}
+        </button>
+        {open && text && (
+          <div className="px-3 pb-2">
+            <p className="text-[11px] leading-relaxed text-muted-foreground select-text whitespace-pre-wrap">
+              {text}
+            </p>
+          </div>
+        )}
+        <div className="border-t px-3 py-1">
+          <button
+            type="button"
+            onClick={() => setShowRaw((v) => !v)}
+            className="text-[10px] text-muted-foreground hover:text-foreground underline underline-offset-2"
+          >
+            {showRaw
+              ? t("sessionLogs.response.hideRaw", { defaultValue: "收起原始 JSON" })
+              : t("sessionLogs.response.showRaw", { defaultValue: "查看原始 JSON" })}
+          </button>
+          {showRaw && (
+
+            <div className="mt-1">
+
+              <BlockRawJson block={block} t={t} />
+
+            </div>
+
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // text 及其他类型（redacted_thinking 等）：直接展示文本，可选中/复制
+  const text = assembleBlockText(block);
+  return (
+    <div className="rounded-md border bg-muted/20">
+      <div className="flex items-center gap-2 px-3 py-1.5">
+        <span className="text-[10px] font-mono text-muted-foreground shrink-0">#{block.index}</span>
+        <span className="text-xs font-medium shrink-0">{type || "text"}</span>
+        {interrupted && (
+          <Badge variant="destructive" className="text-[10px] shrink-0">
+            {t("sessionLogs.response.interrupted", { defaultValue: "未完整接收" })}
+          </Badge>
+        )}
+      </div>
+      {text && (
+        <p className="px-3 pb-2 text-[13px] leading-relaxed select-text whitespace-pre-wrap break-words">
+          {text}
+        </p>
+      )}
+      <div className="border-t px-3 py-1">
+        <button
+          type="button"
+          onClick={() => setShowRaw((v) => !v)}
+          className="text-[10px] text-muted-foreground hover:text-foreground underline underline-offset-2"
+        >
+          {showRaw
+            ? t("sessionLogs.response.hideRaw", { defaultValue: "收起原始 JSON" })
+            : t("sessionLogs.response.showRaw", { defaultValue: "查看原始 JSON" })}
+        </button>
+        {showRaw && (
+
+          <div className="mt-1">
+
+            <BlockRawJson block={block} t={t} />
+
+          </div>
+
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 响应区主体：分块展示 / 原始文本两个 tab。 */
+function ResponseSection({
+  detail,
+  t,
+}: {
+  detail: RequestLogDetail;
+  t: (k: string, o?: Record<string, unknown>) => string;
+}) {
+  const [tab, setTab] = useState<"blocks" | "raw">("blocks");
+  const [copied, setCopied] = useState(false);
+  const envelope = useMemo(() => parseResponseBlocks(detail.responseBlocks), [detail.responseBlocks]);
+  const blocks = envelope?.blocks ?? [];
+  const streamComplete = envelope?.complete ?? true;
+
+  const copyRaw = async () => {
+    if (!detail.responseBody) return;
+    try {
+      await navigator.clipboard.writeText(detail.responseBody);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = detail.responseBody;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  // 无响应记录
+  if (!detail.responseBody && !detail.responseBlocks) {
+    return (
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <Info className="size-3.5" />
+        {t("sessionLogs.response.none", {
+          defaultValue: "该请求未记录响应（非流式、未启用记录，或响应体超限）。",
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-1 rounded-md border p-0.5">
+          <button
+            type="button"
+            onClick={() => setTab("blocks")}
+            className={cn(
+              "px-2 py-0.5 text-[11px] rounded transition-colors",
+              tab === "blocks" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {t("sessionLogs.response.blocksTab", { defaultValue: "分块展示" })}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("raw")}
+            className={cn(
+              "px-2 py-0.5 text-[11px] rounded transition-colors",
+              tab === "raw" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {t("sessionLogs.response.rawTab", { defaultValue: "原始文本" })}
+          </button>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => void copyRaw()} className="gap-1.5">
+          {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+          {copied
+            ? t("sessionLogs.copied", { defaultValue: "已复制" })
+            : t("sessionLogs.response.copyRaw", { defaultValue: "复制原始响应" })}
+        </Button>
+      </div>
+
+      {/* 请求级中断横幅 */}
+      {!streamComplete && blocks.length > 0 && (
+        <div className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+          <Info className="size-3.5 shrink-0" />
+          {t("sessionLogs.response.streamInterrupted", {
+            defaultValue: "响应未完整接收（流中断），已记录的部分如下。",
+          })}
+        </div>
+      )}
+
+      {tab === "raw" ? (
+        <div className="rounded-md border bg-muted/30 p-2">
+          <pre className="max-h-[480px] overflow-auto text-[11px] leading-relaxed select-text whitespace-pre-wrap break-words text-muted-foreground">
+            {detail.responseBody ?? ""}
+          </pre>
+        </div>
+      ) : blocks.length === 0 ? (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Info className="size-3.5" />
+          {t("sessionLogs.response.noBlocks", {
+            defaultValue: "响应无内容块（可能为空响应）。",
+          })}
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          {blocks.map((b) => (
+            <ResponseBlockItem key={b.index} block={b} t={t} />
+          ))}
         </div>
       )}
     </div>
@@ -551,6 +1036,8 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
   const { t } = useTranslation();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showSame, setShowSame] = useState(false);
+  // 详情面板大 tab：请求（默认） / 响应
+  const [detailTab, setDetailTab] = useState<"request" | "response">("request");
   // 展开状态持久化：按记录（requestId）记录用户手动展开/折叠的路径。
   // 切走再切回同一记录时恢复，避免"展开的行折叠了"。
   const [expandedByRecord, setExpandedByRecord] = useState<
@@ -849,8 +1336,53 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
                   )}
                 </div>
 
+                {/* 大 tab：请求 / 响应 */}
+                <div className="px-4 pt-2 flex items-center gap-1 border-b">
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab("request")}
+                    className={cn(
+                      "px-3 py-1.5 text-xs font-medium rounded-t-md border-b-2 transition-colors -mb-px",
+                      detailTab === "request"
+                        ? "border-primary text-foreground"
+                        : "border-transparent text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {t("sessionLogs.tab.request", { defaultValue: "请求" })}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab("response")}
+                    className={cn(
+                      "px-3 py-1.5 text-xs font-medium rounded-t-md border-b-2 transition-colors -mb-px",
+                      detailTab === "response"
+                        ? "border-primary text-foreground"
+                        : "border-transparent text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {t("sessionLogs.tab.response", { defaultValue: "响应" })}
+                  </button>
+                  {detail.rawResponseSize > 0 && (
+                    <span className="ml-auto text-[10px] text-muted-foreground">
+                      {t("sessionLogs.response.size", { defaultValue: "响应" })}: {formatBytes(detail.rawResponseSize)}
+                    </span>
+                  )}
+                </div>
+
                 <ScrollArea className="flex-1 min-h-0">
                   <div className="p-4 space-y-3">
+                    {/* 响应 tab：分块展示 / 原始文本 */}
+                    {detailTab === "response" && (
+                      <div key={`resp-${selectedId}`} className="space-y-1">
+                        <div className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                          {t("sessionLogs.responseSection", { defaultValue: "响应" })}
+                        </div>
+                        <ResponseSection detail={detail} t={t} />
+                      </div>
+                    )}
+                    {/* 请求 tab：body diff + 元数据 */}
+                    {detailTab === "request" && (
+                    <>
                     {!hasBody && (
                       <div className="flex items-center gap-2 text-xs text-muted-foreground">
                         <Info className="size-3.5" />
@@ -931,6 +1463,8 @@ export function SessionRequestLogsPage({ sessionId, onBack }: SessionRequestLogs
                           </div>
                         </div>
                       </div>
+                    )}
+                    </>
                     )}
                   </div>
                 </ScrollArea>

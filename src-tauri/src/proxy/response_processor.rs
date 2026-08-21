@@ -184,8 +184,9 @@ pub async fn handle_streaming(
     // 创建字节流
     let stream = response.bytes_stream();
 
-    // 创建使用量收集器；关闭 usage logging 时不要在流式热路径上解析每个 SSE event。
-    let usage_collector = create_usage_collector(ctx, state, status.as_u16(), parser_config);
+    // 创建使用量收集器 + 响应记录共享槽；关闭 usage logging 时不要在流式热路径上解析每个 SSE event。
+    let (usage_collector, response_capture_slot) =
+        create_usage_collector(ctx, state, status.as_u16(), parser_config);
 
     // 获取流式超时配置
     let timeout_config = ctx.streaming_timeout_config();
@@ -197,6 +198,7 @@ pub async fn handle_streaming(
         usage_collector,
         timeout_config,
         connection_guard,
+        response_capture_slot,
     );
 
     let body = axum::body::Body::from_stream(logged_stream);
@@ -338,6 +340,157 @@ pub async fn process_response(
 }
 
 // ============================================================================
+// 响应记录（response_body + response_blocks）
+// ============================================================================
+
+/// 响应记录共享槽：流循环与 usage 落库回调各持一份 Arc，流结束时 recorder 写入，
+/// usage 回调读取后合并进同一行。
+pub(crate) type ResponseCaptureSlot = Arc<tokio::sync::Mutex<Option<ResponseCapture>>>;
+
+/// 响应记录捕获产物：流结束时由 `ResponseRecorder` 产出，usage 落库时合并进同一行。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ResponseCapture {
+    /// 原始 SSE 文本（模型真正返回的原文，未压缩）。空 = 未记录。
+    pub response_body: Option<Vec<u8>>,
+    /// 按 index 拼接好的块数组 JSON 文本（type 无关的通用累积结果）。
+    pub response_blocks: Option<String>,
+    /// 流是否完整结束（收到 message_stop 且无异常中断）。false = 中断/超时/错误。
+    /// 冗余于 response_blocks JSON 内嵌的 complete 字段，仅测试断言使用。
+    #[allow(dead_code)]
+    pub complete: bool,
+}
+
+/// 响应块（type 无关的通用累积结果），序列化为 response_blocks JSON。
+#[derive(Debug, serde::Serialize)]
+struct ResponseBlock {
+    index: u32,
+    /// 块类型（"text" / "tool_use" / "thinking" / "redacted_thinking"，来自 content_block）。
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    r#type: Option<String>,
+    /// content_block_start 携带的完整块对象（含 id/name/input 等）。
+    /// 序列化为 contentBlock 以匹配前端 TS 类型（其余字段：index/type/deltas/complete）。
+    #[serde(rename = "contentBlock", skip_serializing_if = "Option::is_none")]
+    content_block: Option<Value>,
+    /// 该块的 delta 序列（text_delta / thinking_delta / input_json_delta / ...）。
+    /// 展示层负责按 type 拼接；存储层只累积、不做分叉。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    deltas: Vec<Value>,
+    /// 是否收到 content_block_stop。false = 只有 start 没有 stop（中断/截断）。
+    complete: bool,
+}
+
+/// 响应记录器：在流式透传循环里累积原始 SSE 字节 + 按 index 拼接 blocks。
+///
+/// type 无关：所有 content_block_* 事件走同一条累积路径，不按类型分叉。
+/// 新块类型 / 新 delta 类型自动被收集，零改动。
+#[derive(Debug)]
+pub(crate) struct ResponseRecorder {
+    raw: Vec<u8>,
+    blocks: Vec<ResponseBlock>,
+    /// 是否收到 message_stop（消息级完成信号）。
+    saw_message_stop: bool,
+}
+
+impl ResponseRecorder {
+    pub fn new() -> Self {
+        Self {
+            raw: Vec::new(),
+            blocks: Vec::new(),
+            saw_message_stop: false,
+        }
+    }
+
+    /// 累积原始字节（每个 chunk 都调用，绕过 should_collect 过滤，保证完整原文）。
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        self.raw.extend_from_slice(bytes);
+    }
+
+    /// 喂一个已解析的 SSE data JSON。只关心 content_block_* / message_stop，
+    /// 其余事件（message_start / message_delta / ping 等）不驱动任何逻辑。
+    fn feed_event(&mut self, value: &Value) {
+        let Some(ty) = value.get("type").and_then(Value::as_str) else {
+            return;
+        };
+        match ty {
+            "content_block_start" => {
+                let index = value
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as u32;
+                let content_block = value.get("content_block").cloned();
+                let block_type = content_block
+                    .as_ref()
+                    .and_then(|b| b.get("type").and_then(Value::as_str))
+                    .map(str::to_string);
+                self.blocks.push(ResponseBlock {
+                    index,
+                    r#type: block_type,
+                    content_block,
+                    deltas: Vec::new(),
+                    complete: false,
+                });
+            }
+            "content_block_delta" => {
+                let index = value
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as u32;
+                if let Some(block) = self.blocks.iter_mut().find(|b| b.index == index) {
+                    if let Some(delta) = value.get("delta").cloned() {
+                        block.deltas.push(delta);
+                    }
+                }
+            }
+            "content_block_stop" => {
+                let index = value
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as u32;
+                if let Some(block) = self.blocks.iter_mut().find(|b| b.index == index) {
+                    block.complete = true;
+                }
+            }
+            "message_stop" => {
+                self.saw_message_stop = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// 流结束时生成产物。
+    /// `stream_interrupted` = 从异常路径退出（超时/流错误），此时即使已收到
+    /// message_stop 也按中断处理（上游可能异常截断）。
+    fn finish(self, stream_interrupted: bool) -> ResponseCapture {
+        // 外层包一层 {complete, blocks}，UI 用一个字段同时拿到"流是否完整"和块数组。
+        // complete=false 表示流中断/截断，UI 层据此打 ⚠ 标记。
+        let response_blocks = if self.blocks.is_empty() {
+            None
+        } else {
+            let complete = self.saw_message_stop && !stream_interrupted;
+            serde_json::json!({ "complete": complete, "blocks": &self.blocks })
+                .to_string()
+                .into()
+        };
+        let response_body = if self.raw.is_empty() {
+            None
+        } else {
+            Some(self.raw)
+        };
+        ResponseCapture {
+            response_body,
+            response_blocks,
+            complete: self.saw_message_stop && !stream_interrupted,
+        }
+    }
+}
+
+impl Default for ResponseRecorder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================================
 // SSE 使用量收集器
 // ============================================================================
 
@@ -461,19 +614,26 @@ impl Drop for SseUsageFinishGuard {
 // ============================================================================
 
 /// 创建使用量收集器
+///
+/// 同时创建"响应记录共享槽"：流结束后 `ResponseRecorder` 存入原始 SSE + 块数组，
+/// 这里返回 `(collector, slot)` 两件套——collector 的落库回调从 slot 读取响应数据
+/// 合并进同一行；slot 再传给 `create_logged_passthrough_stream` 供 recorder 写入。
 pub(crate) fn create_usage_collector(
     ctx: &RequestContext,
     state: &ProxyState,
     status_code: u16,
     parser_config: &UsageParserConfig,
-) -> Option<SseUsageCollector> {
+) -> (
+    Option<SseUsageCollector>,
+    Option<ResponseCaptureSlot>,
+) {
     let logging_enabled = state
         .config
         .try_read()
         .map(|c| c.enable_logging)
         .unwrap_or(true);
     if !logging_enabled {
-        return None;
+        return (None, None);
     }
 
     let state = state.clone();
@@ -496,7 +656,13 @@ pub(crate) fn create_usage_collector(
     let session_id = ctx.session_id.clone();
     let upstream_body = ctx.upstream_body.clone();
 
-    Some(SseUsageCollector::new(
+    // 响应记录共享槽：collector 回调与流循环各自持有 Arc，流结束时 recorder 写入，
+    // usage 回调读取。None = 未启用 usage logging（响应记录随之关闭）。
+    let response_capture_slot: ResponseCaptureSlot = Arc::new(tokio::sync::Mutex::new(None));
+    // 闭包持有 clone，外层保留原 Arc 返回给流循环使用。
+    let slot_for_callback = response_capture_slot.clone();
+
+    let collector = Some(SseUsageCollector::new(
         start_time,
         parser_config.stream_event_filter,
         move |events, first_token_ms| {
@@ -510,8 +676,12 @@ pub(crate) fn create_usage_collector(
                 let request_model = request_model.clone();
                 let outbound_model = fallback_model.clone();
                 let body = upstream_body.clone();
+                let capture_slot = slot_for_callback.clone();
 
                 tokio::spawn(async move {
+                    // 流循环在 collector.finish() 之前先写槽（见 create_logged_passthrough_stream），
+                    // 这里读取到的一定是流结束后的完整产物。
+                    let capture = capture_slot.lock().await.take().unwrap_or_default();
                     log_usage_internal(
                         &state,
                         &provider_id,
@@ -526,6 +696,8 @@ pub(crate) fn create_usage_collector(
                         status_code,
                         Some(session_id),
                         body,
+                        capture.response_body,
+                        capture.response_blocks,
                     )
                     .await;
                 });
@@ -538,8 +710,10 @@ pub(crate) fn create_usage_collector(
                 let request_model = request_model.clone();
                 let outbound_model = fallback_model.clone();
                 let body = upstream_body.clone();
+                let capture_slot = slot_for_callback.clone();
 
                 tokio::spawn(async move {
+                    let capture = capture_slot.lock().await.take().unwrap_or_default();
                     log_usage_internal(
                         &state,
                         &provider_id,
@@ -554,13 +728,17 @@ pub(crate) fn create_usage_collector(
                         status_code,
                         Some(session_id),
                         body,
+                        capture.response_body,
+                        capture.response_blocks,
                     )
                     .await;
                 });
                 log::debug!("[{tag}] 流式响应缺少 usage 统计，跳过消费记录");
             }
         },
-    ))
+    ));
+
+    (collector, Some(response_capture_slot))
 }
 
 /// 异步记录使用量
@@ -609,6 +787,8 @@ fn spawn_log_usage(
             status_code,
             Some(session_id),
             upstream_body,
+            None, // 非流式：无响应 SSE 记录
+            None, // response_blocks
         )
         .await;
     });
@@ -643,6 +823,8 @@ async fn log_usage_internal(
     status_code: u16,
     session_id: Option<String>,
     upstream_body: Option<Vec<u8>>,
+    response_body: Option<Vec<u8>>,
+    response_blocks: Option<String>,
 ) {
     use super::usage::logger::UsageLogger;
 
@@ -683,18 +865,26 @@ async fn log_usage_internal(
         None, // provider_type
         is_streaming,
         upstream_body,
+        response_body,
+        response_blocks,
     ) {
         log::warn!("[USG-001] 记录使用量失败: {e}");
     }
 }
 
 /// 创建带日志记录和超时控制的透传流
+///
+/// `response_capture_slot`：响应记录共享槽。流结束时 `ResponseRecorder` 把
+/// (response_body, response_blocks, complete) 存入槽内，usage 落库回调（持有同一
+/// 槽的 Arc）读取后合并进同一行。None = 不启用响应记录。
+#[allow(clippy::too_many_arguments)]
 pub fn create_logged_passthrough_stream(
     stream: impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
     tag: &'static str,
     usage_collector: Option<SseUsageCollector>,
     timeout_config: StreamingTimeoutConfig,
     connection_guard: Option<ActiveConnectionGuard>,
+    response_capture_slot: Option<ResponseCaptureSlot>,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
     async_stream::stream! {
         let _conn_guard = connection_guard;
@@ -702,8 +892,17 @@ pub fn create_logged_passthrough_stream(
         let mut utf8_remainder: Vec<u8> = Vec::new();
         let mut collector = usage_collector;
         let mut finish_guard = collector.clone().map(SseUsageFinishGuard::new);
+        // 响应记录：type 无关的块拼接 + 原始 SSE 累积。仅当有共享槽时启用
+        // （usage logging 关闭时响应记录也无意义），避免热路径额外开销。
+        let mut response_recorder = if response_capture_slot.is_some() {
+            Some(ResponseRecorder::new())
+        } else {
+            None
+        };
+        // 流是否异常退出（超时/流错误），finish 时传给 recorder 判定 complete。
+        let mut stream_interrupted = false;
         let inspect_sse_events =
-            collector.is_some() || log::log_enabled!(log::Level::Debug);
+            collector.is_some() || response_recorder.is_some() || log::log_enabled!(log::Level::Debug);
         let mut is_first_chunk = true;
 
         // 超时配置
@@ -737,6 +936,7 @@ pub fn create_logged_passthrough_stream(
                             // 超时
                             let timeout_type = if is_first_chunk { "首字节" } else { "静默期" };
                             log::error!("[{tag}] 流式响应{}超时 ({}秒)", timeout_type, duration.as_secs());
+                            stream_interrupted = true;
                             yield Err(std::io::Error::other(format!("流式响应{timeout_type}超时")));
                             break;
                         }
@@ -754,6 +954,10 @@ pub fn create_logged_passthrough_stream(
                         );
                     }
                     is_first_chunk = false;
+                    // 累积原始 SSE 字节（无论 usage 是否过滤，保证完整原文可回溯）。
+                    if let Some(r) = response_recorder.as_mut() {
+                        r.push_bytes(&bytes);
+                    }
                     if inspect_sse_events {
                         crate::proxy::sse::append_utf8_safe(&mut buffer, &mut utf8_remainder, &bytes);
 
@@ -764,6 +968,11 @@ pub fn create_logged_passthrough_stream(
                                 for line in event_text.lines() {
                                     if let Some(data) = strip_sse_field(line, "data") {
                                         if data.trim() != "[DONE]" {
+                                            if let Some(r) = response_recorder.as_mut() {
+                                                if let Ok(json_value) = serde_json::from_str::<Value>(data) {
+                                                    r.feed_event(&json_value);
+                                                }
+                                            }
                                             let collected = match &collector {
                                                 Some(c) if c.should_collect(data) => {
                                                     match serde_json::from_str::<Value>(data) {
@@ -793,6 +1002,7 @@ pub fn create_logged_passthrough_stream(
                 }
                 Some(Err(e)) => {
                     log::error!("[{tag}] 流错误: {e}");
+                    stream_interrupted = true;
                     yield Err(std::io::Error::other(e.to_string()));
                     break;
                 }
@@ -800,6 +1010,14 @@ pub fn create_logged_passthrough_stream(
                     // 流正常结束
                     break;
                 }
+            }
+        }
+
+        // 流结束（正常 / 中断 / 超时）。产出响应记录并存入共享槽，
+        // usage 落库回调从槽里读取，合并进同一行。
+        if let Some(r) = response_recorder.take() {
+            if let Some(slot) = response_capture_slot.as_ref() {
+                *slot.lock().await = Some(r.finish(stream_interrupted));
             }
         }
 
@@ -874,10 +1092,85 @@ mod tests {
     };
     use crate::proxy::types::{ProxyConfig, ProxyStatus};
     use rust_decimal::Decimal;
+    use serde_json::json;
     use std::collections::HashMap;
     use std::str::FromStr;
     use std::sync::Arc;
     use tokio::sync::RwLock;
+
+    fn ev(type_name: &str, extra: serde_json::Value) -> Value {
+        let mut v = serde_json::json!({ "type": type_name });
+        if let serde_json::Value::Object(map) = &mut v {
+            if let serde_json::Value::Object(e) = extra {
+                for (k, val) in e {
+                    map.insert(k, val);
+                }
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn response_recorder_assembles_blocks_type_agnostic() {
+        let mut r = ResponseRecorder::new();
+        // text 块
+        r.feed_event(&ev("content_block_start", json!({"index": 0, "content_block": {"type": "text"}})));
+        r.feed_event(&ev("content_block_delta", json!({"index": 0, "delta": {"type": "text_delta", "text": "你"}})));
+        r.feed_event(&ev("content_block_delta", json!({"index": 0, "delta": {"type": "text_delta", "text": "好"}})));
+        r.feed_event(&ev("content_block_stop", json!({"index": 0})));
+        // tool_use 块（type 无关：同一条累积路径）
+        r.feed_event(&ev("content_block_start", json!({"index": 1, "content_block": {"type": "tool_use", "id": "t1", "name": "bash", "input": {}}})));
+        r.feed_event(&ev("content_block_delta", json!({"index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"co"}})));
+        r.feed_event(&ev("content_block_delta", json!({"index": 1, "delta": {"type": "input_json_delta", "partial_json": "mmand\":\"ls\"}"}})));
+        r.feed_event(&ev("content_block_stop", json!({"index": 1})));
+        // thinking 块（无 stop → interrupted）
+        r.feed_event(&ev("content_block_start", json!({"index": 2, "content_block": {"type": "thinking"}})));
+        r.feed_event(&ev("content_block_delta", json!({"index": 2, "delta": {"type": "thinking_delta", "thinking": "..."}})));
+        r.feed_event(&ev("message_stop", json!({})));
+        r.push_bytes(b"data: x\n\n");
+
+        let cap = r.finish(false);
+        assert!(cap.complete, "收到 message_stop 且无异常中断 → complete");
+        assert_eq!(cap.response_body.as_deref(), Some(&b"data: x\n\n"[..]));
+
+        let wrapped: Value = serde_json::from_str(cap.response_blocks.as_deref().unwrap()).unwrap();
+        assert_eq!(wrapped["complete"], true);
+        let arr = wrapped["blocks"].as_array().unwrap();
+        assert_eq!(arr.len(), 3);
+        // 块 0：text，2 条 delta，complete
+        assert_eq!(arr[0]["type"], "text");
+        assert_eq!(arr[0]["deltas"].as_array().unwrap().len(), 2);
+        assert_eq!(arr[0]["complete"], true);
+        // 块 1：tool_use，start 里的 id/name 保留，2 条 delta
+        assert_eq!(arr[1]["type"], "tool_use");
+        // serde rename 后字段名为 contentBlock（camelCase，对齐前端 TS 类型）
+        assert_eq!(arr[1]["contentBlock"]["id"], "t1");
+        assert_eq!(arr[1]["contentBlock"]["name"], "bash");
+        assert_eq!(arr[1]["deltas"].as_array().unwrap().len(), 2);
+        assert_eq!(arr[1]["complete"], true);
+        // 块 2：thinking，只有 start 没有 stop → incomplete（interrupted 在 UI 层由 complete=false 推导）
+        assert_eq!(arr[2]["type"], "thinking");
+        assert_eq!(arr[2]["complete"], false);
+    }
+
+    #[test]
+    fn response_recorder_marks_incomplete_when_stream_interrupted() {
+        let mut r = ResponseRecorder::new();
+        r.feed_event(&ev("content_block_start", json!({"index": 0, "content_block": {"type": "text"}})));
+        r.feed_event(&ev("message_stop", json!({})));
+
+        // 即使收到 message_stop，流异常退出（超时/流错误）也按中断处理
+        let cap = r.finish(true);
+        assert!(!cap.complete);
+    }
+
+    #[test]
+    fn response_recorder_empty_stream_yields_none() {
+        let cap = ResponseRecorder::new().finish(false);
+        assert!(cap.response_body.is_none());
+        assert!(cap.response_blocks.is_none());
+        assert!(!cap.complete, "空流无 message_stop → 不完整");
+    }
 
     #[test]
     fn format_headers_keeps_only_allowlisted_diagnostic_values() {
@@ -1117,6 +1410,8 @@ mod tests {
             200,
             None,
             None,
+            None, // response_body（测试无响应记录）
+            None, // response_blocks
         )
         .await;
 
@@ -1188,6 +1483,8 @@ mod tests {
             200,
             None,
             None,
+            None, // response_body（测试无响应记录）
+            None, // response_blocks
         )
         .await;
 
@@ -1269,6 +1566,8 @@ mod tests {
             200,
             None,
             None,
+            None, // response_body（测试无响应记录）
+            None, // response_blocks
         )
         .await;
 

@@ -46,11 +46,51 @@ export interface RequestLogEntry {
   totalCostUsd?: string | null;
   errorMessage?: string | null;
   rawSize: number;
+  /** 响应原文未压缩字节数（列表展示占用；未记录响应时为 0）。 */
+  rawResponseSize: number;
 }
 
 export interface RequestLogDetail extends RequestLogEntry {
   /** 原始 body 文本（JSON），未压缩。可能为 null（未落 body）。 */
   body?: string | null;
+  /** 流式响应的原始 SSE 文本（模型真正返回的原文），未压缩。 */
+  responseBody?: string | null;
+  /** 流式响应按 index 拼接好的块数组 JSON 文本（外层包 {complete, blocks}）。 */
+  responseBlocks?: string | null;
+}
+
+/** 响应块（type 无关的通用累积结果，来自 response_blocks JSON）。 */
+export interface ResponseBlock {
+  index: number;
+  /** 块类型（text / tool_use / thinking / redacted_thinking）。 */
+  type?: string;
+  /** content_block_start 携带的完整块对象（含 id/name/input 等）。 */
+  contentBlock?: Record<string, unknown>;
+  /** 该块的 delta 序列（text_delta / thinking_delta / input_json_delta / ...）。 */
+  deltas?: Array<Record<string, unknown>>;
+  /** 是否收到 content_block_stop。false = 只有 start 没有 stop（中断/截断）。 */
+  complete: boolean;
+}
+
+/** response_blocks JSON 的外层结构。 */
+export interface ResponseBlocksEnvelope {
+  /** 流是否完整结束（收到 message_stop 且无异常中断）。 */
+  complete: boolean;
+  blocks: ResponseBlock[];
+}
+
+/** 解析 response_blocks JSON 文本。解析失败或为空时返回 null。 */
+export function parseResponseBlocks(
+  raw: string | null | undefined,
+): ResponseBlocksEnvelope | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as ResponseBlocksEnvelope;
+    if (!Array.isArray(parsed.blocks)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 export const requestLogsApi = {

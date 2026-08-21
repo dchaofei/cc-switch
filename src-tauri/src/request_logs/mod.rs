@@ -50,6 +50,12 @@ pub struct RequestRow<'a> {
     pub total_cost_usd: Option<&'a str>,
     pub error_message: Option<&'a str>,
     pub body: Option<&'a [u8]>,
+    /// 流式响应的原始 SSE 文本（模型真正返回的原文），未压缩。
+    /// `None` = 未记录（非流式 / 未启用响应记录 / 错误路径）。
+    pub response_body: Option<&'a [u8]>,
+    /// 流式响应按 index 拼接好的块数组 JSON 文本（type 无关的通用累积结果）。
+    /// 供 UI 直接渲染；可从 `response_body` 重新解析。
+    pub response_blocks: Option<&'a str>,
 }
 
 /// 库统计信息（供设置页展示"已记录 N 条，占用 M"）。
@@ -190,7 +196,10 @@ impl RequestLogDb {
                 error_message         TEXT,
                 body                  BLOB,
                 compression           INTEGER NOT NULL DEFAULT 0,
-                raw_size              INTEGER NOT NULL DEFAULT 0
+                raw_size              INTEGER NOT NULL DEFAULT 0,
+                response_body         BLOB,
+                response_blocks       TEXT,
+                raw_response_size     INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE INDEX IF NOT EXISTS idx_requests_session ON requests(session_id, created_at);
@@ -237,6 +246,20 @@ impl RequestLogDb {
                 Some(bytes) => (Some(bytes.to_vec()), COMPRESSION_NONE, bytes.len() as i64),
             };
 
+        // 响应原文与请求体同一上限。超限时跳过正文（仅记大小），blocks 仍可落库。
+        let (response_body_blob, raw_response_size): (Option<Vec<u8>>, i64) =
+            match row.response_body {
+                None => (None, 0),
+                Some(bytes) if bytes.len() > MAX_BODY_RAW_SIZE => {
+                    log::debug!(
+                        "[request_logs] response_body 超过上限 {} 字节，跳过正文落库（仅 metadata）",
+                        MAX_BODY_RAW_SIZE
+                    );
+                    (None, bytes.len() as i64)
+                }
+                Some(bytes) => (Some(bytes.to_vec()), bytes.len() as i64),
+            };
+
         let conn = self.conn.lock().map_err(|e| {
             AppError::Database(format!("RequestLogDb mutex lock failed: {e}"))
         })?;
@@ -247,8 +270,9 @@ impl RequestLogDb {
                 status_code, is_streaming, created_at, first_token_ms, latency_ms,
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
                 input_cost_usd, output_cost_usd, total_cost_usd, error_message,
-                body, compression, raw_size
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                body, compression, raw_size,
+                response_body, response_blocks, raw_response_size
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
             rusqlite::params![
                 row.request_id,
@@ -272,6 +296,9 @@ impl RequestLogDb {
                 body_blob,
                 compression,
                 raw_size,
+                response_body_blob,
+                row.response_blocks,
+                raw_response_size,
             ],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
@@ -287,9 +314,11 @@ impl RequestLogDb {
             .query_row("SELECT COUNT(*) FROM requests", [], |r| r.get(0))
             .map_err(|e| AppError::Database(e.to_string()))?;
         let raw_size_bytes: i64 = conn
-            .query_row("SELECT COALESCE(SUM(raw_size), 0) FROM requests", [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT COALESCE(SUM(raw_size), 0) + COALESCE(SUM(raw_response_size), 0) FROM requests",
+                [],
+                |r| r.get(0),
+            )
             .map_err(|e| AppError::Database(e.to_string()))?;
         let db_file_size_bytes = std::fs::metadata(&self.db_path)
             .map(|m| m.len() as i64)
@@ -375,9 +404,11 @@ pub struct RequestLogEntry {
     pub error_message: Option<String>,
     /// body 未压缩字节数（列表展示占用；未落 body 时为 0）。
     pub raw_size: i64,
+    /// 响应原文未压缩字节数（列表展示占用；未记录响应时为 0）。
+    pub raw_response_size: i64,
 }
 
-/// 一条请求记录详情（元数据 + body 原文）。
+/// 一条请求记录详情（元数据 + body 原文 + 响应原文/响应块）。
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestLogDetail {
@@ -385,6 +416,10 @@ pub struct RequestLogDetail {
     pub meta: RequestLogEntry,
     /// 原始 body 字节（未压缩文本，可直接 parse 成 JSON）。
     pub body: Option<String>,
+    /// 流式响应的原始 SSE 文本（模型真正返回的原文），未压缩。
+    pub response_body: Option<String>,
+    /// 流式响应按 index 拼接好的块数组 JSON 文本（type 无关的通用累积结果）。
+    pub response_blocks: Option<String>,
 }
 
 impl RequestLogDb {
@@ -403,7 +438,8 @@ impl RequestLogDb {
                 SELECT request_id, app_type, provider_id, model, status_code, is_streaming,
                        created_at, first_token_ms, latency_ms,
                        input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                       input_cost_usd, output_cost_usd, total_cost_usd, error_message, raw_size
+                       input_cost_usd, output_cost_usd, total_cost_usd, error_message, raw_size,
+                       raw_response_size
                 FROM requests
                 WHERE session_id = ?
                 ORDER BY created_at DESC
@@ -431,6 +467,7 @@ impl RequestLogDb {
                     total_cost_usd: r.get(15)?,
                     error_message: r.get(16)?,
                     raw_size: r.get(17)?,
+                    raw_response_size: r.get::<_, i64>(18)?,
                 })
             })
             .map_err(|e| AppError::Database(e.to_string()))?;
@@ -452,7 +489,8 @@ impl RequestLogDb {
                    created_at, first_token_ms, latency_ms,
                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
                    input_cost_usd, output_cost_usd, total_cost_usd, error_message, raw_size,
-                   body, compression
+                   raw_response_size, body, compression,
+                   response_body, response_blocks
             FROM requests
             WHERE request_id = ?
             "#,
@@ -477,17 +515,20 @@ impl RequestLogDb {
                     total_cost_usd: r.get(15)?,
                     error_message: r.get(16)?,
                     raw_size: r.get(17)?,
+                    raw_response_size: r.get::<_, i64>(18)?,
                 };
-                let body: Option<Vec<u8>> = r.get(18)?;
-                let compression: i64 = r.get(19)?;
-                Ok((meta, body, compression))
+                let body: Option<Vec<u8>> = r.get(19)?;
+                let compression: i64 = r.get(20)?;
+                let response_body: Option<Vec<u8>> = r.get(21)?;
+                let response_blocks: Option<String> = r.get(22)?;
+                Ok((meta, body, compression, response_body, response_blocks))
             },
         ) {
             Err(e) => match e {
                 rusqlite::Error::QueryReturnedNoRows => Ok(None),
                 _ => Err(AppError::Database(e.to_string())),
             },
-            Ok((meta, body, compression)) => {
+            Ok((meta, body, compression, response_body, response_blocks)) => {
                 let body = match body {
                     None => None,
                     Some(bytes) if compression == COMPRESSION_ZSTD => {
@@ -498,7 +539,23 @@ impl RequestLogDb {
                     }
                     Some(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
                 };
-                Ok(Some(RequestLogDetail { meta, body }))
+                // 响应原文同样按 compression 列解压（当前写入恒为未压缩，保留 zstd 分支兼容）
+                let response_body = match response_body {
+                    None => None,
+                    Some(bytes) if compression == COMPRESSION_ZSTD => {
+                        let decoded = zstd::decode_all(bytes.as_slice()).map_err(|e| {
+                            AppError::Database(format!("zstd decode failed: {e}"))
+                        })?;
+                        Some(String::from_utf8_lossy(&decoded).into_owned())
+                    }
+                    Some(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+                };
+                Ok(Some(RequestLogDetail {
+                    meta,
+                    body,
+                    response_body,
+                    response_blocks,
+                }))
             }
         }
     }
@@ -603,6 +660,8 @@ pub fn record(log: &crate::proxy::usage::logger::RequestLog) {
         total_cost_usd: total_cost.as_deref(),
         error_message: log.error_message.as_deref(),
         body: log.upstream_body.as_deref(),
+        response_body: log.response_body.as_deref(),
+        response_blocks: log.response_blocks.as_deref(),
     };
 
     if let Err(e) = db.insert(&row) {

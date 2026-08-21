@@ -1208,6 +1208,26 @@
       "same": "Same",
       "prev": "Prev",
       "curr": "Curr"
+    },
+    "tab": {
+      "request": "Request",
+      "response": "Response"
+    },
+    "responseSection": "Response",
+    "response": {
+      "none": "No response recorded for this request (non-streaming, recording disabled, or body too large).",
+      "noBlocks": "Response has no content blocks (possibly an empty response).",
+      "blocksTab": "Blocks",
+      "rawTab": "Raw text",
+      "copyRaw": "Copy raw response",
+      "interrupted": "Incomplete",
+      "streamInterrupted": "Response was interrupted mid-stream; the received portion is shown below.",
+      "unknownTool": "tool",
+      "toolInput": "input",
+      "size": "Resp",
+      "rawTree": "Tree",
+      "rawText": "Text",
+      "copyBlockJson": "Copy JSON"
     }
   },
   "console": {

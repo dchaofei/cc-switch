@@ -1208,6 +1208,28 @@
       "same": "相同",
       "prev": "上一条",
       "curr": "当前"
+    },
+    "tab": {
+      "request": "请求",
+      "response": "响应"
+    },
+    "responseSection": "响应",
+    "response": {
+      "none": "该请求未记录响应（非流式、未启用记录，或响应体超限）。",
+      "noBlocks": "响应无内容块（可能为空响应）。",
+      "blocksTab": "分块展示",
+      "rawTab": "原始文本",
+      "copyRaw": "复制原始响应",
+      "interrupted": "未完整接收",
+      "streamInterrupted": "响应未完整接收（流中断），已记录的部分如下。",
+      "unknownTool": "工具",
+      "toolInput": "input",
+      "size": "响应",
+      "showRaw": "查看原始 JSON",
+      "hideRaw": "收起原始 JSON",
+      "rawTree": "树",
+      "rawText": "文本",
+      "copyBlockJson": "复制 JSON"
     }
   },
   "console": {

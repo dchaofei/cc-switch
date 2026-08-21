@@ -37,6 +37,8 @@ fn sample_row<'a>(id: &str, body: Option<&'a [u8]>) -> RequestRow<'a> {
         total_cost_usd: Some("0.003"),
         error_message: None,
         body,
+        response_body: None,
+        response_blocks: None,
     }
 }
 
@@ -91,6 +93,35 @@ fn replace_on_duplicate_request_id() {
     t.db.insert(&sample_row("req-D", Some(b"new-contents-xxx"))).unwrap();
     let stats = t.db.stats().expect("stats");
     assert_eq!(stats.row_count, 1, "OR REPLACE 应覆盖同一 request_id");
+}
+
+#[test]
+fn response_fields_round_trip_via_detail() {
+    let t = TempDb::new();
+    let resp_body = b"event: message_start\ndata: {\"type\":\"message_start\"}\n\n";
+    let blocks = r#"{"complete":true,"blocks":[{"index":0,"type":"text","content_block":{"type":"text"},"deltas":[{"type":"text_delta","text":"hi"}],"complete":true}]}"#;
+    let mut row = sample_row("req-resp", Some(b"request-body"));
+    row.response_body = Some(resp_body);
+    row.response_blocks = Some(blocks);
+    t.db.insert(&row).unwrap();
+
+    let detail = t.db.get_detail("req-resp").unwrap().expect("detail");
+    assert_eq!(detail.meta.raw_response_size, resp_body.len() as i64);
+    assert_eq!(detail.response_body.as_deref(), Some("event: message_start\ndata: {\"type\":\"message_start\"}\n\n"));
+    assert_eq!(detail.response_blocks.as_deref(), Some(blocks));
+
+    // 列表（不含 body/response 正文）也应带 raw_response_size
+    let list = t.db.list_by_session("sess-1").unwrap();
+    let entry = list.iter().find(|e| e.request_id == "req-resp").unwrap();
+    assert_eq!(entry.raw_response_size, resp_body.len() as i64);
+
+    // stats 的占用统计应包含响应原文
+    let stats = t.db.stats().unwrap();
+    assert_eq!(
+        stats.raw_size_bytes,
+        b"request-body".len() as i64 + resp_body.len() as i64,
+        "占用统计 = body + response"
+    );
 }
 
 #[test]
